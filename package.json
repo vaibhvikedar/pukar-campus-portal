@@ -1,0 +1,17 @@
+{
+  "name": "pukar-campus-portal",
+  "version": "1.0.0",
+  "description": "Role-separated campus grievances, /10 compartment ratings, and NLP urgency triage portal for NMIET.",
+  "main": "pukar_nmiet_campus_grievances_compartment_portal.html",
+  "scripts": {
+    "test": "node tests/pukar.test.js"
+  },
+  "keywords": [
+    "campus-grievances",
+    "nlp-triage",
+    "nmiet",
+    "accessibility",
+    "pukar"
+  ],
+  "license": "MIT"
+}
