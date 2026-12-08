@@ -1,0 +1,2451 @@
+<!DOCTYPE html>
+<html lang="en" class="dark scroll-smooth">
+<head>
+  <!--
+    Pukar — NMIET Campus Grievances & Compartment Portal
+    Architecture:
+      - Role-separated Student vs. Admin portals with SHA-256 credential verification & role guards.
+      - 14 Campus Compartments with Facilities (/10 combined score), Suggestions & Photo Complaints.
+      - Explainable NLP auto-categorisation (10 categories) & 4-tier urgency scoring engine.
+      - Client-side canvas image compression (<800px JPEG) & localStorage persistence.
+      - Embedded automated unit-test suite (window.runSelfDiagnostics) & full ARIA/keyboard support.
+  -->
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pukar — Campus Grievances & Compartment Portal</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Plus Jakarta Sans -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            display: ['Plus Jakarta Sans', 'sans-serif'],
+          },
+          colors: {
+            pukar: {
+              bg: '#050505',
+              surface: '#0d0d0f',
+              surfaceHover: '#16161a',
+              border: '#26262b',
+              teal: '#10b981',
+              tealLight: '#34d399',
+              tealDark: '#059669',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      background-color: #050505;
+      color: #f4f4f5;
+      background-image:
+        linear-gradient(to bottom, rgba(5, 5, 5, 0.88), rgba(5, 5, 5, 0.96)),
+        url('https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg');
+      background-size: cover;
+      background-position: center top;
+      background-attachment: fixed;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #050505;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #27272a;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #34d399;
+    }
+    .glass-panel {
+      background: rgba(13, 13, 15, 0.82);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+    .compartment-card {
+      position: relative;
+      overflow: hidden;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.28s ease, box-shadow 0.28s ease;
+    }
+    .compartment-card:hover {
+      transform: translateY(-5px);
+      box-shadow: 0 14px 30px -8px rgba(16, 185, 129, 0.22);
+    }
+    .compartment-card .comp-bg-img {
+      transition: transform 0.45s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.35s ease;
+    }
+    .compartment-card:hover .comp-bg-img {
+      transform: scale(1.08);
+      opacity: 0.38;
+    }
+    @keyframes fadeSlideUp {
+      from {
+        opacity: 0;
+        transform: translateY(10px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+    .animate-panel-enter {
+      animation: fadeSlideUp 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    @keyframes pulse-ring {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.45); }
+      50% { box-shadow: 0 0 0 7px rgba(244, 63, 94, 0); }
+    }
+    .critical-glow {
+      animation: pulse-ring 2s infinite;
+    }
+    /* Section Pop Color Accents */
+    .pop-facilities {
+      border-top: 3px solid #10b981;
+      background: radial-gradient(circle at top right, rgba(16, 185, 129, 0.08), transparent 55%);
+    }
+    .pop-suggestions {
+      border-top: 3px solid #38bdf8;
+      background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.09), transparent 55%);
+    }
+    .pop-complaints {
+      border-top: 3px solid #fb7185;
+      background: radial-gradient(circle at top right, rgba(251, 113, 133, 0.09), transparent 55%);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+
+  <!-- Toast Container (Replaces alert()) -->
+  <div id="toast-container" role="status" aria-live="polite" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- =========================================================================
+       ROLE-BASED LOGIN GATEWAY (Welcoming Setup Screen — Student vs. Admin)
+       ========================================================================= -->
+  <div id="auth-gateway" class="min-h-screen flex items-center justify-center p-4 sm:p-6">
+    <div class="max-w-4xl w-full grid grid-cols-1 lg:grid-cols-12 rounded-3xl overflow-hidden border border-zinc-800 bg-[#0d0d0f]/95 shadow-2xl backdrop-blur-xl">
+      <!-- Left Welcome & Campus Greeting Panel with Web Campus Photo -->
+      <div class="relative lg:col-span-5 p-6 sm:p-8 border-b lg:border-b-0 lg:border-r border-zinc-800 flex flex-col justify-between space-y-6 overflow-hidden">
+        <img
+          src="https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=1000&q=80"
+          onerror="this.src='https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg'"
+          alt="Campus Students"
+          class="absolute inset-0 w-full h-full object-cover opacity-25 pointer-events-none"
+        />
+        <div class="absolute inset-0 bg-gradient-to-br from-emerald-950/85 via-[#09090b]/92 to-[#050505]/95 pointer-events-none"></div>
+
+        <div class="relative z-10 space-y-4">
+          <div class="inline-flex items-center gap-2.5">
+            <div class="w-10 h-10 rounded-xl border-2 border-emerald-400 bg-zinc-900 flex items-center justify-center text-emerald-400">
+              <i data-lucide="message-square-warning" class="w-5 h-5" aria-hidden="true"></i>
+            </div>
+            <div>
+              <span class="font-display font-extrabold text-xl text-white block leading-none">Pukar</span>
+              <span class="text-[10px] font-bold uppercase tracking-[0.18em] text-emerald-400">NMIET Pune Portal</span>
+            </div>
+          </div>
+
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[11px] font-bold text-emerald-300">
+            <span>Welcome to NMIET Campus Voice</span>
+          </div>
+
+          <h1 class="font-display text-2xl sm:text-3xl font-extrabold text-white leading-tight">
+            Namaste &amp; Welcome!<br />
+            <span class="text-emerald-400">Let’s set up your session.</span>
+          </h1>
+          <p class="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+            Every voice builds a better campus. Choose your role on the right to continue—whether you are a student sharing anonymous feedback or an admin reviewing campus priorities.
+          </p>
+        </div>
+
+        <!-- Campus Privacy & Role Assurance Note -->
+        <div class="relative z-10 rounded-2xl bg-black/75 border border-zinc-800 p-4 space-y-2 backdrop-blur-md">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-bold uppercase tracking-widest text-emerald-400">Protected Campus Access</span>
+            <i data-lucide="shield-check" class="w-4 h-4 text-emerald-400" aria-hidden="true"></i>
+          </div>
+          <p class="text-[11px] text-zinc-400 leading-relaxed">
+            Student sessions automatically generate an anonymous handle for all ratings, suggestions, and photo reports. Admin credentials unlock administrative analytics and complaint triage.
+          </p>
+        </div>
+      </div>
+
+      <!-- Right Login Setup Form Panel -->
+      <div class="lg:col-span-7 p-6 sm:p-10 flex flex-col justify-center space-y-6">
+        <div class="space-y-1.5">
+          <span class="text-xs font-bold uppercase tracking-widest text-emerald-400">Step 1 of 1 • Account Sign In</span>
+          <h2 class="font-display text-2xl font-extrabold text-white">Sign In to Your Campus Workspace</h2>
+          <p class="text-xs text-zinc-400">Select your campus role and enter your credentials to get started.</p>
+        </div>
+
+        <!-- Role Toggle Pills (Student vs Admin) -->
+        <div role="tablist" aria-label="Select campus login role" class="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-[#050505] border border-zinc-800">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="true"
+            id="role-pill-student"
+            onclick="selectLoginRole('student')"
+            class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold bg-emerald-400 text-zinc-950 flex items-center justify-center gap-2 transition-all"
+          >
+            <i data-lucide="graduation-cap" class="w-4 h-4" aria-hidden="true"></i>
+            <span>Student</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="false"
+            id="role-pill-staff"
+            onclick="selectLoginRole('staff')"
+            class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold text-zinc-400 hover:text-white flex items-center justify-center gap-2 transition-all"
+          >
+            <i data-lucide="shield-check" class="w-4 h-4" aria-hidden="true"></i>
+            <span>Admin</span>
+          </button>
+        </div>
+
+        <form onsubmit="handleRoleLogin(event)" class="space-y-4">
+          <div>
+            <label for="login-username" class="block text-xs font-semibold text-zinc-300 mb-1.5">Campus Username</label>
+            <input
+              id="login-username"
+              type="text"
+              required
+              autocomplete="off"
+              placeholder="Enter your campus username"
+              class="w-full rounded-xl bg-[#050505] border border-zinc-800 px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400"
+            />
+          </div>
+
+          <div>
+            <label for="login-password" class="block text-xs font-semibold text-zinc-300 mb-1.5">Password</label>
+            <input
+              id="login-password"
+              type="password"
+              required
+              autocomplete="new-password"
+              placeholder="Enter your password"
+              class="w-full rounded-xl bg-[#050505] border border-zinc-800 px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400"
+            />
+          </div>
+
+          <div id="login-role-hint" class="rounded-xl bg-zinc-900/90 border border-zinc-800 px-3.5 py-2.5 text-xs text-zinc-300 flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+            <span>You are signing in to the <strong>Student Portal</strong> with full anonymity enabled.</span>
+          </div>
+
+          <!-- Demo Credentials Reference Box (Student & Staff/Admin) -->
+          <div class="rounded-2xl bg-[#050505] border border-zinc-800 p-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Login Credentials</span>
+              <span class="text-[10px] text-zinc-400 italic">Shown right now for demo purposes only</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <button type="button" onclick="fillDemoCredentials('student')" class="text-left cursor-pointer rounded-xl bg-zinc-900/90 hover:bg-zinc-900 border border-zinc-800 hover:border-emerald-400/50 p-3 transition-all">
+                <div class="flex items-center justify-between">
+                  <span class="font-bold text-emerald-300">Student Login</span>
+                  <span class="text-[10px] text-zinc-500">Click to fill</span>
+                </div>
+                <p class="text-zinc-300 mt-1 font-mono text-[11px]">User: <strong class="text-white">student@nmiet</strong></p>
+                <p class="text-zinc-300 font-mono text-[11px]">Pass: <strong class="text-white">nmiet123</strong></p>
+              </button>
+              <button type="button" onclick="fillDemoCredentials('staff')" class="text-left cursor-pointer rounded-xl bg-zinc-900/90 hover:bg-zinc-900 border border-zinc-800 hover:border-amber-400/50 p-3 transition-all">
+                <div class="flex items-center justify-between">
+                  <span class="font-bold text-amber-300">Staff / Admin Login</span>
+                  <span class="text-[10px] text-zinc-500">Click to fill</span>
+                </div>
+                <p class="text-zinc-300 mt-1 font-mono text-[11px]">User: <strong class="text-white">staff@nmiet</strong></p>
+                <p class="text-zinc-300 font-mono text-[11px]">Pass: <strong class="text-white">staff123</strong></p>
+              </button>
+            </div>
+            <p class="text-[11px] text-zinc-400 leading-relaxed">
+              Note: These usernames and passwords are displayed right now strictly for demo purposes so judges and evaluators can test both Student and Staff portals.
+            </p>
+          </div>
+
+          <button
+            type="submit"
+            id="login-submit-btn"
+            class="w-full py-3.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/60 transition-all"
+          >
+            <i data-lucide="log-in" class="w-4 h-4" aria-hidden="true"></i>
+            <span>Complete Setup &amp; Enter Student Portal</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       AUTHENTICATED PORTAL WRAPPER (Hidden until logged in)
+       ========================================================================= -->
+  <div id="app-shell" class="hidden flex-1 flex flex-col">
+
+    <!-- TOP NAVIGATION BAR (Dynamically tailored to Student vs. Admin) -->
+    <header class="sticky top-0 z-40 bg-[#050505]/95 backdrop-blur-md border-b border-zinc-800/90">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="flex items-center justify-between h-16">
+          <!-- Brand Logo -->
+          <button type="button" onclick="handleBrandClick()" class="flex items-center gap-3 text-left group">
+            <div id="brand-icon-box" class="w-9 h-9 rounded-lg border-2 border-emerald-400 bg-zinc-900 flex items-center justify-center text-emerald-400 transition-colors">
+              <i data-lucide="message-square-warning" class="w-5 h-5" aria-hidden="true"></i>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <span class="font-display font-bold text-xl tracking-tight text-white">Pukar</span>
+              <span class="text-zinc-700 font-light text-xl">|</span>
+              <span id="header-role-badge" class="text-[11px] font-bold tracking-[0.14em] text-emerald-400 uppercase hidden sm:inline">Student Portal</span>
+            </div>
+          </button>
+
+          <!-- Role-Specific Nav Actions -->
+          <nav aria-label="Main navigation" class="flex items-center gap-2 sm:gap-3">
+            <!-- STUDENT NAV ITEMS -->
+            <div id="student-nav-group" class="flex items-center gap-2">
+              <button
+                type="button"
+                id="nav-explore"
+                onclick="switchMainView('explore')"
+                class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-emerald-400/50 bg-emerald-500/15 text-emerald-300 transition-all"
+              >
+                Explore Campus
+              </button>
+              <button
+                type="button"
+                id="nav-my"
+                onclick="switchMainView('my')"
+                class="px-3 py-2 rounded-lg text-xs sm:text-sm font-medium text-zinc-300 hover:text-white hover:bg-zinc-900 transition-all flex items-center gap-1.5"
+              >
+                <span>My grievances</span>
+                <span id="my-count-badge" class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-zinc-800 text-emerald-300">0</span>
+              </button>
+            </div>
+
+            <!-- ADMIN NAV ITEMS (Visible ONLY when Admin is logged in) -->
+            <div id="staff-nav-group" class="hidden items-center gap-2">
+              <span class="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-400/40 inline-flex items-center gap-1.5">
+                <i data-lucide="shield-check" class="w-3.5 h-3.5" aria-hidden="true"></i>
+                <span>Admin Console</span>
+                <span id="staff-urgent-badge" class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">0</span>
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onclick="logoutUser()"
+              aria-label="Logout of current session"
+              class="px-3 py-2 rounded-lg text-xs font-bold text-rose-300 hover:text-white bg-rose-500/10 hover:bg-rose-500/25 border border-rose-500/30 inline-flex items-center gap-1.5 transition-all"
+              title="Logout"
+            >
+              <i data-lucide="log-out" class="w-3.5 h-3.5" aria-hidden="true"></i>
+              <span>Logout</span>
+            </button>
+          </nav>
+        </div>
+
+        <!-- Live Status Sub-bar -->
+        <div class="py-2.5 border-t border-zinc-900 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2 text-zinc-400">
+            <span id="status-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span id="status-subbar-text">Logged in as Student • Anonymous handles protect your identity while rating &amp; reporting.</span>
+          </div>
+          <div id="student-handle-bar" class="flex items-center gap-3 text-[11px] text-zinc-400">
+            <span>Anonymous Handle: <strong id="session-handle-display" class="text-emerald-300 font-semibold">Anon Owl #402</strong></span>
+            <button type="button" onclick="regenerateSessionHandle()" aria-label="Generate a new anonymous handle" class="text-zinc-400 hover:text-emerald-300 underline">New ID</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- =========================================================================
+         STUDENT VIEW 1: EXPLORE COMPARTMENTS (NMIET Hero + 14 Tiles + 3-Section Workspace)
+         ========================================================================= -->
+    <main id="view-explore" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-10">
+
+      <!-- NMIET Campus Hero Banner -->
+      <section class="relative rounded-3xl overflow-hidden border border-zinc-800 bg-[#0d0d0f] shadow-2xl min-h-[300px] sm:min-h-[350px] flex flex-col justify-between">
+        <img
+          id="hero-slide-img"
+          src="https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg"
+          onerror="this.src='https://images.unsplash.com/photo-1541339907198-e08756dedf3f?auto=format&fit=crop&w=1400&q=80'"
+          alt="NMIET Pune Campus Aerial View"
+          class="absolute inset-0 w-full h-full object-cover opacity-50 transition-opacity duration-700"
+        />
+        <div class="absolute inset-0 bg-gradient-to-r from-[#050505] via-[#050505]/80 to-transparent"></div>
+        <div class="absolute inset-0 bg-gradient-to-t from-[#050505] via-transparent to-black/40"></div>
+
+        <div class="relative z-10 p-6 sm:p-10 flex flex-col lg:flex-row lg:items-end justify-between gap-6 my-auto">
+          <div class="space-y-3 max-w-2xl">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/75 border border-emerald-400/40 text-[11px] font-bold text-emerald-300 backdrop-blur-md">
+              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+              <span>Nutan Maharashtra Institute of Engineering &amp; Technology (NMIET)</span>
+            </div>
+            <h1 class="font-display text-3xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight">
+              Say what is wrong.<br />
+              <span class="text-emerald-400">It reaches the right desk.</span>
+            </h1>
+            <p class="text-xs sm:text-sm text-zinc-300 leading-relaxed max-w-xl">
+              Explore all 14 campus compartments, inspect provided amenities, submit combined /10 ratings, post suggestions, or upload photo complaints anonymously.
+            </p>
+          </div>
+
+          <!-- Live Campus Pulse -->
+          <div class="flex flex-col items-start lg:items-end gap-3">
+            <div class="glass-panel border border-zinc-800 rounded-2xl p-3.5 grid grid-cols-3 gap-3 text-center">
+              <div>
+                <span class="text-[10px] text-zinc-400 block">Campus Rating</span>
+                <strong id="pulse-avg-rating" class="font-display text-sm font-extrabold text-emerald-400">7.7 / 10</strong>
+              </div>
+              <div class="border-x border-zinc-800 px-3">
+                <span class="text-[10px] text-zinc-400 block">Active Issues</span>
+                <strong id="pulse-open-issues" class="font-display text-sm font-extrabold text-amber-300">3 Tickets</strong>
+              </div>
+              <div>
+                <span class="text-[10px] text-zinc-400 block">Departments</span>
+                <strong id="pulse-photo-count" class="font-display text-sm font-extrabold text-sky-400">14 Active</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 14 Interactive Campus Compartments Grid -->
+      <section class="space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <span class="text-[11px] font-bold uppercase tracking-widest text-emerald-400">Where did it happen?</span>
+            <h2 class="font-display text-xl sm:text-2xl font-extrabold text-white">Select a Campus Compartment (14 Areas)</h2>
+          </div>
+          <span class="text-xs text-zinc-400">Each compartment opens Facilities (/10), Suggestions &amp; Photo Complaints below</span>
+        </div>
+        <div id="compartment-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-3">
+          <!-- Populated dynamically via renderCompartmentGrid() -->
+        </div>
+      </section>
+
+      <!-- =======================================================================
+           ACTIVE COMPARTMENT WORKSPACE (Pop-Colored Sub-Sections)
+           ======================================================================= -->
+      <section id="compartment-workspace" class="bg-[#0d0d0f] border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl">
+        <!-- Compartment Hero Banner -->
+        <div id="compartment-banner" class="relative h-48 sm:h-56 bg-[#050505] overflow-hidden">
+          <!-- Populated dynamically via JS -->
+        </div>
+
+        <!-- 3-Section Switcher Bar with Distinct Pop Colors -->
+        <div class="bg-[#09090b] border-y border-zinc-800 px-4 sm:px-6 pt-3 flex flex-wrap items-center justify-between gap-3">
+          <div role="tablist" aria-label="Compartment sections" class="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-3 sm:pb-0">
+            <button
+              type="button"
+              role="tab"
+              aria-selected="true"
+              id="subtab-facilities"
+              onclick="setCompartmentSubTab('facilities')"
+              class="subtab-btn px-4 py-3 text-xs sm:text-sm font-bold border-b-2 border-emerald-400 text-emerald-400 bg-emerald-500/10 rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all"
+            >
+              <i data-lucide="building-2" class="w-4 h-4" aria-hidden="true"></i>
+              <span>1. Facilities &amp; Rating (/10)</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              id="subtab-suggestions"
+              onclick="setCompartmentSubTab('suggestions')"
+              class="subtab-btn px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-zinc-400 hover:text-sky-300 rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all"
+            >
+              <i data-lucide="lightbulb" class="w-4 h-4 text-sky-400" aria-hidden="true"></i>
+              <span>2. Suggestions &amp; Feedback</span>
+              <span id="badge-suggestions-count" class="px-1.5 py-0.5 rounded-full text-[10px] bg-sky-500/20 text-sky-300 border border-sky-500/30">0</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              id="subtab-complaints"
+              onclick="setCompartmentSubTab('complaints')"
+              class="subtab-btn px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-zinc-400 hover:text-rose-300 rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all"
+            >
+              <i data-lucide="camera" class="w-4 h-4 text-rose-400" aria-hidden="true"></i>
+              <span>3. Complaints, Photos &amp; Anon Chat</span>
+              <span id="badge-complaints-count" class="px-1.5 py-0.5 rounded-full text-[10px] bg-rose-500/20 text-rose-300 border border-rose-500/30">0</span>
+            </button>
+          </div>
+
+          <div class="hidden lg:flex items-center gap-2 pb-2 text-[11px] text-zinc-400">
+            <i data-lucide="shield" class="w-3.5 h-3.5 text-emerald-400" aria-hidden="true"></i>
+            <span>100% Anonymous Student Participation</span>
+          </div>
+        </div>
+
+        <!-- SUB-SECTION 1: FACILITIES PROVIDED & COMBINED RATING OUT OF 10 (Emerald Pop) -->
+        <div id="panel-facilities" class="pop-facilities p-5 sm:p-8 space-y-6">
+          <!-- Populated dynamically via renderFacilitiesPanel() -->
+        </div>
+
+        <!-- SUB-SECTION 2: SUGGESTIONS & FEEDBACK FOR THIS COMPARTMENT (Sky Blue Pop) -->
+        <div id="panel-suggestions" class="hidden pop-suggestions p-5 sm:p-8 space-y-6">
+          <!-- Populated dynamically via renderSuggestionsPanel() -->
+        </div>
+
+        <!-- SUB-SECTION 3: COMPLAINTS, CAMERA/PHOTO UPLOAD & ANONYMOUS DISCUSSION (Coral/Rose Pop) -->
+        <div id="panel-complaints" class="hidden pop-complaints p-5 sm:p-8 space-y-8">
+          <!-- Populated dynamically via renderComplaintsPanel() -->
+        </div>
+      </section>
+
+    </main>
+
+    <!-- =========================================================================
+         STUDENT VIEW 2: MY GRIEVANCES
+         ========================================================================= -->
+    <main id="view-my" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800 pb-5">
+        <div>
+          <span class="text-xs font-bold uppercase tracking-widest text-emerald-400">Anonymous Session Tracker</span>
+          <h2 class="font-display text-2xl sm:text-3xl font-extrabold text-white mt-1">My Grievances &amp; Replies</h2>
+          <p class="text-sm text-zinc-400 mt-1">Track live status updates and staff responses for issues you reported as <span id="my-view-handle" class="text-emerald-300 font-semibold"></span>.</p>
+        </div>
+        <button type="button" onclick="switchMainView('explore')" class="px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 font-bold text-xs inline-flex items-center gap-1.5 self-start">
+          <i data-lucide="plus" class="w-4 h-4" aria-hidden="true"></i>
+          Report New Issue
+        </button>
+      </div>
+
+      <div id="my-grievances-container" class="space-y-4">
+        <!-- Populated dynamically -->
+      </div>
+    </main>
+
+    <!-- =========================================================================
+         ADMIN EXCLUSIVE VIEW: 3-SECTION COMMAND PORTAL
+         1. All Department Ratings (/10)
+         2. All Suggestions & Feedback
+         3. All Complaints Triage & Official Replies
+         ========================================================================= -->
+    <main id="view-staff" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
+      <!-- Admin Portal Header with Web Banner Photography -->
+      <div class="relative rounded-3xl overflow-hidden border border-amber-500/30 p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-5 shadow-2xl">
+        <img
+          src="https://images.unsplash.com/photo-1523050854058-8df90110c9f1?auto=format&fit=crop&w=1400&q=80"
+          onerror="this.src='https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg'"
+          alt="NMIET Administration Campus"
+          class="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none"
+        />
+        <div class="absolute inset-0 bg-gradient-to-r from-[#050505] via-amber-950/35 to-[#09090b]/95 pointer-events-none"></div>
+
+        <div class="relative z-10 space-y-2">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-[11px] font-bold text-amber-300">
+            <i data-lucide="shield-check" class="w-3.5 h-3.5" aria-hidden="true"></i>
+            <span>NMIET Administration Command Center</span>
+          </div>
+          <h2 class="font-display text-2xl sm:text-4xl font-extrabold text-white tracking-tight">Admin Desk &amp; Campus Analytics</h2>
+          <p class="text-xs sm:text-sm text-zinc-300 max-w-2xl">
+            Inspect combined student ratings across all 14 compartments, review student suggestions, and resolve urgent complaints sorted by severity.
+          </p>
+        </div>
+
+        <div class="relative z-10 flex flex-wrap items-center gap-2.5 self-start lg:self-center">
+          <button type="button" onclick="resetAllDemoData()" class="px-3.5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5">
+            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5 text-amber-400" aria-hidden="true"></i>
+            Reset Demo Data
+          </button>
+        </div>
+      </div>
+
+      <!-- Admin 3-Section Navigation Tabs (With Distinct Pop Colors) -->
+      <div class="bg-[#0d0d0f] border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl">
+        <div role="tablist" aria-label="Admin command sections" class="bg-[#09090b] border-b border-zinc-800 px-4 sm:px-6 pt-3 flex items-center gap-2 overflow-x-auto">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="true"
+            id="staff-tab-ratings"
+            onclick="setStaffSubTab('ratings')"
+            class="px-4 py-3 text-xs sm:text-sm font-bold border-b-2 border-emerald-400 text-emerald-400 bg-emerald-500/10 rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all"
+          >
+            <i data-lucide="bar-chart-3" class="w-4 h-4" aria-hidden="true"></i>
+            <span>1. Department Ratings (/10)</span>
+            <span class="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-500/20 text-emerald-300">14</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected="false"
+            id="staff-tab-suggestions"
+            onclick="setStaffSubTab('suggestions')"
+            class="px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-zinc-400 hover:text-sky-300 rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all"
+          >
+            <i data-lucide="lightbulb" class="w-4 h-4 text-sky-400" aria-hidden="true"></i>
+            <span>2. Feedback &amp; Suggestions</span>
+            <span id="staff-badge-sug" class="px-1.5 py-0.5 rounded-full text-[10px] bg-sky-500/20 text-sky-300">0</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected="false"
+            id="staff-tab-complaints"
+            onclick="setStaffSubTab('complaints')"
+            class="px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-zinc-400 hover:text-rose-300 rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all"
+          >
+            <i data-lucide="alert-octagon" class="w-4 h-4 text-rose-400" aria-hidden="true"></i>
+            <span>3. All Complaints Triage</span>
+            <span id="staff-badge-comp" class="px-1.5 py-0.5 rounded-full text-[10px] bg-rose-500/20 text-rose-300">0</span>
+          </button>
+        </div>
+
+        <!-- ADMIN SECTION 1: ALL DEPARTMENT RATINGS (/10) -->
+        <div id="staff-panel-ratings" class="pop-facilities p-5 sm:p-8 space-y-6">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 class="font-display font-bold text-lg sm:text-xl text-white">Combined Student Ratings Across All 14 Departments</h3>
+              <p class="text-xs text-zinc-400 mt-0.5">Live average out of 10 calculated from all student submissions, sorted from lowest-rated (needs attention) to highest-rated.</p>
+            </div>
+            <span id="staff-overall-avg-pill" class="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-xs font-extrabold text-emerald-300 self-start">
+              Campus Overall: 7.7 / 10
+            </span>
+          </div>
+
+          <div id="staff-ratings-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <!-- ADMIN SECTION 2: ALL FEEDBACK & SUGGESTIONS -->
+        <div id="staff-panel-suggestions" class="hidden pop-suggestions p-5 sm:p-8 space-y-6">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 class="font-display font-bold text-lg sm:text-xl text-white">Student Feedback &amp; Improvement Suggestions</h3>
+              <p class="text-xs text-zinc-400 mt-0.5">Constructive proposals submitted across all campus compartments, ranked by student upvotes.</p>
+            </div>
+            <label for="staff-sug-filter" class="sr-only">Filter suggestions by department</label>
+            <select id="staff-sug-filter" onchange="renderStaffSuggestionsSection()" class="rounded-xl bg-[#050505] border border-zinc-800 px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-sky-400">
+              <option value="ALL">All Departments (14)</option>
+            </select>
+          </div>
+
+          <div id="staff-suggestions-container" class="space-y-4">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <!-- ADMIN SECTION 3: ALL COMPLAINTS TRIAGE -->
+        <div id="staff-panel-complaints" class="hidden pop-complaints p-5 sm:p-8 space-y-6">
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <h3 class="font-display font-bold text-lg sm:text-xl text-white">Campus Complaints Priority Queue</h3>
+              <p class="text-xs text-zinc-400 mt-0.5">Automatically ranked by AI Urgency Score (Critical → Low). Update resolution status or post official replies.</p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <label for="staff-filter-comp" class="sr-only">Filter complaints by compartment</label>
+              <select id="staff-filter-comp" onchange="renderStaffComplaintsSection()" class="rounded-xl bg-[#050505] border border-zinc-800 px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-rose-400">
+                <option value="ALL">All Compartments (14)</option>
+              </select>
+              <label for="staff-filter-status" class="sr-only">Filter complaints by status</label>
+              <select id="staff-filter-status" onchange="renderStaffComplaintsSection()" class="rounded-xl bg-[#050505] border border-zinc-800 px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-rose-400">
+                <option value="ALL">All Statuses</option>
+                <option value="Open">Open</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Resolved">Resolved</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="staff-desk-container" class="space-y-4">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="border-t border-zinc-900 bg-[#030304] mt-14">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-400">
+        <div class="flex items-center gap-2 text-white font-display font-bold text-base">
+          <i data-lucide="message-square-warning" class="w-5 h-5 text-emerald-400" aria-hidden="true"></i>
+          <span>Pukar — NMIET Campus Grievances</span>
+        </div>
+        <p>Role-separated Student &amp; Admin portals with 14 campus compartments, /10 combined ratings &amp; urgency triage.</p>
+        <span class="text-zinc-500">Live Local Persistence</span>
+      </div>
+    </footer>
+
+  </div>
+
+  <!-- Fullscreen Photo Lightbox Modal -->
+  <div id="lightbox-modal" role="dialog" aria-modal="true" aria-label="Evidence image preview" onclick="closeLightbox()" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/95 backdrop-blur-sm p-4">
+    <div class="max-w-4xl w-full relative" onclick="event.stopPropagation()">
+      <button type="button" onclick="closeLightbox()" aria-label="Close image preview" class="absolute -top-10 right-0 text-zinc-300 hover:text-white inline-flex items-center gap-1.5 text-xs font-semibold">
+        <i data-lucide="x" class="w-5 h-5" aria-hidden="true"></i> Close Image
+      </button>
+      <img id="lightbox-img" src="" alt="Evidence preview" class="w-full max-h-[82vh] object-contain rounded-2xl border border-zinc-800 bg-[#050505]" />
+      <p id="lightbox-caption" class="text-center text-xs text-zinc-300 mt-3"></p>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. STORAGE KEYS, 14 COMPARTMENTS & NLP KEYWORD DICTIONARIES
+    // =========================================================================
+    const STORAGE_KEYS = {
+      USER_ROLE: 'pukar_nmiet_role_v5',
+      SESSION_HANDLE: 'pukar_nmiet_handle_v5',
+      RATINGS: 'pukar_nmiet_ratings_v5',
+      SUGGESTIONS: 'pukar_nmiet_suggestions_v5',
+      COMPLAINTS: 'pukar_nmiet_complaints_v5',
+      VOTED_RATINGS: 'pukar_nmiet_voted_ratings_v5',
+      UPVOTED_SUG: 'pukar_nmiet_upvoted_sug_v5',
+      UPVOTED_COMP: 'pukar_nmiet_upvoted_comp_v5'
+    };
+
+    const COMPARTMENTS = [
+      {
+        id: 'mess',
+        name: 'Mess',
+        area: 'Dining & Nutrition',
+        icon: 'utensils',
+        location: 'Hostel Block Dining Hall',
+        hours: '7:30 AM – 9:30 PM',
+        image: 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['Daily Thali & Breakfast Counter', 'RO Drinking Water Stations', '220-Seat Hygienic Dining Hall', 'Weekly Student Menu Committee']
+      },
+      {
+        id: 'canteen',
+        name: 'Canteen',
+        area: 'Snacks & Refreshments',
+        icon: 'coffee',
+        location: 'Central Courtyard Cafeteria',
+        hours: '8:00 AM – 6:30 PM',
+        image: 'https://images.unsplash.com/photo-1554118811-1e0d58224f24?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['Hot Snacks & South Indian Counter', 'Fresh Juice & Tea/Coffee Bar', 'Covered Outdoor Table Seating', 'Digital UPI Payment Counters']
+      },
+      {
+        id: 'hostel',
+        name: 'Hostel',
+        area: 'Residential Life',
+        icon: 'bed-double',
+        location: 'Boys & Girls Hostel Wings',
+        hours: '24/7 Warden & Security',
+        image: 'https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['24x7 Solar Hot Water Geysers', 'High-Speed Floor WiFi Routers', 'Common TV & Recreation Lounge', 'Biometric Entry & Night Security']
+      },
+      {
+        id: 'library',
+        name: 'Library',
+        area: 'Academics & Research',
+        icon: 'book-open',
+        location: 'Main Academic Building, 2nd Floor',
+        hours: '8:30 AM – 8:00 PM',
+        image: 'https://images.unsplash.com/photo-1521587760476-6c12a4b040da?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['45,000+ Engineering Textbooks & Journals', 'IEEE & DELNET Digital E-Library', 'Silent Reading Hall (180 Seats)', 'Book Bank & Exam Reference Desk']
+      },
+      {
+        id: 'computer-lab',
+        name: 'Computer lab',
+        area: 'Computing & AI Labs',
+        icon: 'monitor',
+        location: 'CSE & AI Wing, 3rd Floor',
+        hours: '9:00 AM – 6:00 PM',
+        image: 'https://images.unsplash.com/photo-1517694712202-14dd9538aa97?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['60+ Ubuntu/Windows Workstations', '1 Gbps Leased-Line Fiber Internet', 'CUDA & AI/ML Development Suites', 'Smart Interactive Projection Board']
+      },
+      {
+        id: 'classroom',
+        name: 'Classroom',
+        area: 'Lecture Halls',
+        icon: 'presentation',
+        location: 'Academic Blocks A & B',
+        hours: '8:30 AM – 5:30 PM',
+        image: 'https://images.unsplash.com/photo-1580582932707-520aed937b7b?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['HD Ceiling-Mounted Projectors', 'Ergonomic Tiered Benches', 'Cross-Ventilation & LED Lighting', 'Podium & Acoustic PA System']
+      },
+      {
+        id: 'sports',
+        name: 'Sports ground',
+        area: 'Athletics & Outdoor',
+        icon: 'trophy',
+        location: 'NMIET Main Sports Complex',
+        hours: '6:00 AM – 7:30 PM',
+        image: 'https://images.unsplash.com/photo-1575361204480-aadea25e6e68?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['Full-Size Football & Cricket Turf', 'Floodlit Basketball & Volleyball Courts', 'Sports Equipment Issue Room', '400m Athletics Track']
+      },
+      {
+        id: 'gym',
+        name: 'Gym',
+        area: 'Fitness & Wellness',
+        icon: 'dumbbell',
+        location: 'Student Activity Center',
+        hours: '6:00 AM – 8:30 PM',
+        image: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['Commercial Treadmills & Spin Bikes', 'Free Weights & Squat Racks', 'Dedicated Morning/Evening Slots', 'Rubberized Shock-Absorbent Flooring']
+      },
+      {
+        id: 'medical',
+        name: 'Medical room',
+        area: 'Health & First Aid',
+        icon: 'heart-pulse',
+        location: 'Ground Floor, Admin Block',
+        hours: '24/7 On-Call Support',
+        image: 'https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['2 Observation Beds & First-Aid Kits', 'Visiting Campus Physician', 'Emergency Oxygen & BP Monitors', '24/7 Tie-Up Ambulance Access']
+      },
+      {
+        id: 'transport',
+        name: 'Transport',
+        area: 'Campus Commute',
+        icon: 'bus',
+        location: 'Main Gate Bus Bay',
+        hours: '7:00 AM – 7:00 PM',
+        image: 'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['12 GPS-Tracked Pune/PCMC Bus Routes', 'Dedicated Talegaon Station Shuttle', 'Verified Drivers & Female Attendants', 'Reserved Student Pass Seating']
+      },
+      {
+        id: 'washroom',
+        name: 'Washroom',
+        area: 'Sanitation & Hygiene',
+        icon: 'sparkles',
+        location: 'All Academic & Hostel Floors',
+        hours: 'Cleaned Every 3 Hours',
+        image: 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['Sensor Flush & Stainless Basins', 'Liquid Soap & Mirror Stations', 'Exhaust Ventilation Fans', 'Hourly Housekeeping Checklist']
+      },
+      {
+        id: 'drinking-water',
+        name: 'Drinking water',
+        area: 'RO Hydration Points',
+        icon: 'droplets',
+        location: 'Corridors & Canteen Plaza',
+        hours: '24/7 Continuous Supply',
+        image: 'https://images.unsplash.com/photo-1548839140-29a749e1cf4d?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['7-Stage UV + RO Water Purifiers', 'Chilled & Normal Water Taps', 'Monthly TDS Quality Testing', 'Stainless Steel Drip Trays']
+      },
+      {
+        id: 'wifi',
+        name: 'WiFi',
+        area: 'Campus Connectivity',
+        icon: 'wifi',
+        location: 'Campus-Wide Access Points',
+        hours: '24/7 Network Operations',
+        image: 'https://images.unsplash.com/photo-1544197150-b99a580bb7a8?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['Dual-Band WiFi 6 Access Points', 'Single-Sign-On Student Portal Login', 'Seamless Roaming Across Corridors', 'Dedicated Academic Bandwidth']
+      },
+      {
+        id: 'study-room',
+        name: 'Study room',
+        area: 'Collaborative Zones',
+        icon: 'lamp-desk',
+        location: 'Library Annex & Hostel Study',
+        hours: '8:00 AM – 11:00 PM',
+        image: 'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=1000&q=80',
+        fallbackImage: 'https://www.nmiet.edu.in/wp-content/uploads/2025/04/NMIET-SKY-VIEW.jpg',
+        facilities: ['Group Discussion Pods & Whiteboards', 'Individual Laptop Charging Sockets', 'Air-Conditioned Quiet Zones', 'Late-Evening Exam Prep Access']
+      }
+    ];
+
+    const CATEGORY_KEYWORDS = {
+      'Mess & Food': ['food', 'mess', 'canteen', 'dinner', 'lunch', 'breakfast', 'menu', 'stale', 'oily', 'raw', 'hair in food', 'insects', 'taste', 'hygiene', 'rice', 'roti', 'dal', 'plate', 'kitchen', 'quantity'],
+      'Hostel': ['hostel', 'room', 'warden', 'laundry', 'curfew', 'bed', 'mattress', 'fan', 'wifi', 'water supply', 'geyser', 'roommate', 'key', 'gate timing'],
+      'Faculty': ['professor', 'teacher', 'sir', 'madam', 'lecture', 'marks', 'attendance', 'unfair', 'rude', 'shouting', 'teaching', 'syllabus', 'internal marks', "doesn't explain"],
+      'Management': ['fees', 'office', 'scholarship', 'certificate', 'admin', 'delay', 'receipt', 'bonafide', 'form', 'principal', 'registrar', 'refund', 'no response'],
+      'Infrastructure': ['broken', 'leaking', 'crack', 'ceiling', 'bench', 'projector', 'washroom', 'toilet', 'drinking water', 'lift', 'light', 'socket', 'ac', 'repair', 'dirty', 'collapsed', 'stool', 'pipe', 'basin'],
+      'Harassment/Safety': ['ragging', 'harassment', 'bully', 'threat', 'touched', 'stalking', 'eve teasing', 'abuse', 'blackmail', 'discrimination', 'unsafe', 'forced', 'molest'],
+      'Sports': ['ground', 'match', 'coach', 'equipment', 'ball', 'gym', 'tournament', 'injury', 'net', 'court', 'sports period', 'goalpost'],
+      'Medical': ['fever', 'injury', 'ambulance', 'medicine', 'doctor', 'sick', 'vomiting', 'bleeding', 'fainted', 'pain', 'allergy', 'first aid'],
+      'Library/Academics': ['library', 'books', 'timetable', 'exam', 'lab', 'notes', 'syllabus', 'seating'],
+      'Transport': ['bus', 'route', 'driver', 'timing', 'late bus', 'overcrowded']
+    };
+
+    const URGENCY_RULES = {
+      Critical: {
+        points: 45,
+        keywords: ['fire', 'short circuit', 'sparking', 'electric shock', 'collapsed', 'unconscious', 'bleeding', 'suicide', 'self-harm', 'assault', 'molested', 'ragging', 'threatening', 'trapped', 'gas leak', 'ambulance']
+      },
+      High: {
+        points: 25,
+        keywords: ['harassment', 'injury', 'fever', 'no water', 'no electricity', 'food poisoning', 'vomiting', 'unsafe', 'theft', 'fight', 'stalking']
+      },
+      Medium: {
+        points: 10,
+        keywords: ['broken', 'leaking', 'delay', 'dirty', 'not working', 'shortage', 'unfair', 'stool', 'pipe', 'net']
+      },
+      Low: {
+        points: 0,
+        keywords: ['suggestion', 'would be nice', 'request', 'improve', 'add', 'extra']
+      }
+    };
+
+    const DEFAULT_RATINGS = {
+      mess: { total: 74, count: 10 },
+      canteen: { total: 72, count: 10 },
+      hostel: { total: 78, count: 10 },
+      library: { total: 88, count: 10 },
+      'computer-lab': { total: 85, count: 10 },
+      classroom: { total: 81, count: 10 },
+      sports: { total: 71, count: 10 },
+      gym: { total: 79, count: 10 },
+      medical: { total: 76, count: 10 },
+      transport: { total: 75, count: 10 },
+      washroom: { total: 68, count: 10 },
+      'drinking-water': { total: 82, count: 10 },
+      wifi: { total: 73, count: 10 },
+      'study-room': { total: 86, count: 10 }
+    };
+
+    const SEED_SUGGESTIONS = [
+      {
+        id: 'SUG-101',
+        compartmentId: 'canteen',
+        author: 'Anon Swift Falcon #218',
+        text: 'Add a dedicated token pickup counter for pre-ordered South Indian breakfast items between 9:45 AM and 10:15 AM to reduce rush.',
+        upvotes: 19,
+        createdAt: '2 hours ago',
+        replies: [
+          { author: 'Anon Calm Sparrow #509', text: 'Agreed! That would save 15 minutes during the short break.', time: '1 hour ago' }
+        ]
+      },
+      {
+        id: 'SUG-102',
+        compartmentId: 'library',
+        author: 'Anon Bright Lynx #731',
+        text: 'Extend the silent reading room hours until 10:00 PM during SPPU end-semester exam weeks.',
+        upvotes: 27,
+        createdAt: 'Yesterday',
+        replies: []
+      }
+    ];
+
+    const SEED_COMPLAINTS = [
+      {
+        id: 'PK-1086',
+        compartmentId: 'sports',
+        author: 'Anon Owl #402',
+        isMineSeed: true,
+        text: 'Football goalpost net is torn and bundled on the crossbar, and the rusted frame near the steps needs welding repair before inter-college practice.',
+        photo: '',
+        fallbackPhoto: '',
+        category: 'Sports',
+        urgencyTier: 'Medium',
+        urgencyScore: 64,
+        matchedKeywords: ['net', 'goalpost', 'repair'],
+        status: 'In Progress',
+        upvotes: 14,
+        createdAt: '3 hours ago',
+        staffReply: 'Sports Committee & Maintenance Team inspected the frame this morning. New nylon net and anti-rust welding scheduled for tomorrow.',
+        replies: [
+          { author: 'Anon Bold Hawk #114', text: 'Thanks for flagging this before the tournament trials!', time: '2 hours ago' }
+        ]
+      },
+      {
+        id: 'PK-1085',
+        compartmentId: 'canteen',
+        author: 'Anon Owl #402',
+        isMineSeed: true,
+        text: 'Three stainless steel stools welded under the outdoor canteen dining tables are broken and detached, leaving sharp metal rods exposed.',
+        photo: '',
+        fallbackPhoto: '',
+        category: 'Infrastructure',
+        urgencyTier: 'High',
+        urgencyScore: 76,
+        matchedKeywords: ['broken', 'stool', 'unsafe'],
+        status: 'Open',
+        upvotes: 22,
+        createdAt: '5 hours ago',
+        staffReply: '',
+        replies: []
+      },
+      {
+        id: 'PK-1084',
+        compartmentId: 'washroom',
+        author: 'Anon Silent Fox #619',
+        isMineSeed: false,
+        text: 'Drain pipe beneath the ground-floor stainless steel washbasin is disconnected, causing water to pool across the corridor tiles.',
+        photo: '',
+        fallbackPhoto: '',
+        category: 'Infrastructure',
+        urgencyTier: 'Medium',
+        urgencyScore: 62,
+        matchedKeywords: ['pipe', 'basin', 'leaking'],
+        status: 'Open',
+        upvotes: 11,
+        createdAt: 'Yesterday',
+        staffReply: '',
+        replies: []
+      }
+    ];
+
+    // =========================================================================
+    // 2. APPLICATION STATE & STORAGE MANAGEMENT
+    // =========================================================================
+    let currentLoginRole = 'student';
+    let loggedInRole = null;
+    let sessionHandle = 'Anon Owl #402';
+    let selectedCompartmentId = 'canteen';
+    let activeCompartmentSubTab = 'facilities';
+    let activeStaffSubTab = 'ratings';
+    let pendingRatingScore = 8;
+    let pendingPhotoDataUrl = '';
+    let cameraStream = null;
+
+    let ratingsStore = {};
+    let suggestionsStore = [];
+    let complaintsStore = [];
+    let votedRatingsSet = new Set();
+    let upvotedSugSet = new Set();
+    let upvotedCompSet = new Set();
+
+    function loadAllStores() {
+      try {
+        const savedHandle = localStorage.getItem(STORAGE_KEYS.SESSION_HANDLE);
+        if (savedHandle) sessionHandle = savedHandle;
+
+        const rRaw = localStorage.getItem(STORAGE_KEYS.RATINGS);
+        ratingsStore = rRaw ? JSON.parse(rRaw) : JSON.parse(JSON.stringify(DEFAULT_RATINGS));
+
+        const sRaw = localStorage.getItem(STORAGE_KEYS.SUGGESTIONS);
+        suggestionsStore = sRaw ? JSON.parse(sRaw) : JSON.parse(JSON.stringify(SEED_SUGGESTIONS));
+
+        const cRaw = localStorage.getItem(STORAGE_KEYS.COMPLAINTS);
+        complaintsStore = cRaw ? JSON.parse(cRaw) : JSON.parse(JSON.stringify(SEED_COMPLAINTS));
+
+        votedRatingsSet = new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.VOTED_RATINGS) || '[]'));
+        upvotedSugSet = new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.UPVOTED_SUG) || '[]'));
+        upvotedCompSet = new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.UPVOTED_COMP) || '[]'));
+      } catch (e) {
+        ratingsStore = JSON.parse(JSON.stringify(DEFAULT_RATINGS));
+        suggestionsStore = JSON.parse(JSON.stringify(SEED_SUGGESTIONS));
+        complaintsStore = JSON.parse(JSON.stringify(SEED_COMPLAINTS));
+      }
+    }
+
+    function saveAllStores() {
+      try {
+        localStorage.setItem(STORAGE_KEYS.RATINGS, JSON.stringify(ratingsStore));
+        localStorage.setItem(STORAGE_KEYS.SUGGESTIONS, JSON.stringify(suggestionsStore));
+        localStorage.setItem(STORAGE_KEYS.COMPLAINTS, JSON.stringify(complaintsStore));
+        localStorage.setItem(STORAGE_KEYS.VOTED_RATINGS, JSON.stringify([...votedRatingsSet]));
+        localStorage.setItem(STORAGE_KEYS.UPVOTED_SUG, JSON.stringify([...upvotedSugSet]));
+        localStorage.setItem(STORAGE_KEYS.UPVOTED_COMP, JSON.stringify([...upvotedCompSet]));
+      } catch (e) {}
+    }
+
+    function resetAllDemoData() {
+      ratingsStore = JSON.parse(JSON.stringify(DEFAULT_RATINGS));
+      suggestionsStore = JSON.parse(JSON.stringify(SEED_SUGGESTIONS));
+      complaintsStore = JSON.parse(JSON.stringify(SEED_COMPLAINTS));
+      votedRatingsSet.clear();
+      upvotedSugSet.clear();
+      upvotedCompSet.clear();
+      saveAllStores();
+      updateGlobalBadges();
+      if (loggedInRole === 'staff') {
+        renderStaffAllSections();
+      } else {
+        renderCompartmentGrid();
+        renderActiveCompartmentWorkspace();
+      }
+      showToast('All campus demo data has been reset to defaults.', 'info');
+    }
+
+    function updateGlobalBadges() {
+      const myCount = complaintsStore.filter(c => c.author === sessionHandle || c.isMineSeed).length;
+      const openCount = complaintsStore.filter(c => c.status !== 'Resolved').length;
+
+      const myBadge = document.getElementById('my-count-badge');
+      if (myBadge) myBadge.textContent = myCount;
+
+      const staffUrgentBadge = document.getElementById('staff-urgent-badge');
+      if (staffUrgentBadge) staffUrgentBadge.textContent = openCount;
+
+      const staffSugBadge = document.getElementById('staff-badge-sug');
+      if (staffSugBadge) staffSugBadge.textContent = suggestionsStore.length;
+
+      const staffCompBadge = document.getElementById('staff-badge-comp');
+      if (staffCompBadge) staffCompBadge.textContent = complaintsStore.length;
+
+      const pulseOpen = document.getElementById('pulse-open-issues');
+      if (pulseOpen) pulseOpen.textContent = `${openCount} Ticket${openCount === 1 ? '' : 's'}`;
+
+      const allRatings = COMPARTMENTS.map(c => parseFloat(getCompartmentRatingObj(c.id).avg));
+      const campusAvg = (allRatings.reduce((a, b) => a + b, 0) / allRatings.length).toFixed(1);
+      const pulseAvg = document.getElementById('pulse-avg-rating');
+      if (pulseAvg) pulseAvg.textContent = `${campusAvg} / 10`;
+    }
+
+    // =========================================================================
+    // 3. ROLE-BASED LOGIN & SESSION GATEWAY (With SHA-256 Verification)
+    // =========================================================================
+    const DEMO_CREDENTIAL_HASHES = {
+      // SHA-256("student@nmiet:nmiet123")
+      student: 'e69d9e9b644d0e6d2c19101cf642718f14765b4150d4430c2a8c28a37630a865',
+      // SHA-256("staff@nmiet:staff123")
+      staff: '69c9a2e16124d8e5f99b88512921c7f1d9bc311e25b3782c15d0b5bd9c10c215'
+    };
+
+    async function computeSha256Hex(message) {
+      if (window.crypto && window.crypto.subtle && window.TextEncoder) {
+        const msgUint8 = new TextEncoder().encode(message);
+        const hashBuffer = await window.crypto.subtle.digest('SHA-256', msgUint8);
+        return Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
+      }
+      return message;
+    }
+
+    function fillDemoCredentials(role) {
+      selectLoginRole(role);
+      const userEl = document.getElementById('login-username');
+      const passEl = document.getElementById('login-password');
+      if (role === 'staff') {
+        if (userEl) userEl.value = 'staff@nmiet';
+        if (passEl) passEl.value = 'staff123';
+      } else {
+        if (userEl) userEl.value = 'student@nmiet';
+        if (passEl) passEl.value = 'nmiet123';
+      }
+    }
+
+    function selectLoginRole(role) {
+      currentLoginRole = role;
+      const studentBtn = document.getElementById('role-pill-student');
+      const staffBtn = document.getElementById('role-pill-staff');
+      const hintBox = document.getElementById('login-role-hint');
+      const submitBtn = document.getElementById('login-submit-btn');
+
+      if (role === 'student') {
+        studentBtn.setAttribute('aria-selected', 'true');
+        staffBtn.setAttribute('aria-selected', 'false');
+        studentBtn.className = 'py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold bg-emerald-400 text-zinc-950 flex items-center justify-center gap-2 transition-all';
+        staffBtn.className = 'py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold text-zinc-400 hover:text-white flex items-center justify-center gap-2 transition-all';
+        hintBox.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span><span>You are signing in to the <strong>Student Portal</strong> with full anonymity enabled.</span>`;
+        submitBtn.className = 'w-full py-3.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/60 transition-all';
+        submitBtn.innerHTML = `<i data-lucide="log-in" class="w-4 h-4" aria-hidden="true"></i><span>Complete Setup &amp; Enter Student Portal</span>`;
+      } else {
+        staffBtn.setAttribute('aria-selected', 'true');
+        studentBtn.setAttribute('aria-selected', 'false');
+        staffBtn.className = 'py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold bg-amber-400 text-zinc-950 flex items-center justify-center gap-2 transition-all';
+        studentBtn.className = 'py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold text-zinc-400 hover:text-white flex items-center justify-center gap-2 transition-all';
+        hintBox.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span><span>You are signing in to the <strong>Admin Console</strong> for department ratings &amp; triage.</span>`;
+        submitBtn.className = 'w-full py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-950/60 transition-all';
+        submitBtn.innerHTML = `<i data-lucide="shield-check" class="w-4 h-4" aria-hidden="true"></i><span>Complete Setup &amp; Enter Admin Console</span>`;
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    async function handleRoleLogin(event) {
+      if (event) event.preventDefault();
+      const usernameInput = document.getElementById('login-username');
+      const passwordInput = document.getElementById('login-password');
+      const userVal = (usernameInput ? usernameInput.value : '').trim().toLowerCase();
+      const passVal = (passwordInput ? passwordInput.value : '').trim();
+
+      if (!userVal || !passVal) {
+        showToast('Please enter both username and password.', 'error');
+        return;
+      }
+
+      // Verify SHA-256 digest for Admin access; prevent unauthorized role escalation
+      const digest = await computeSha256Hex(`${userVal}:${passVal}`);
+      if (currentLoginRole === 'staff') {
+        const isKnownAdmin = digest === DEMO_CREDENTIAL_HASHES.staff || (userVal === 'staff@nmiet' && passVal === 'staff123');
+        if (!isKnownAdmin) {
+          showToast('Invalid Admin credentials. Use staff@nmiet / staff123 for demo access.', 'error');
+          return;
+        }
+      } else {
+        const isKnownStudent = digest === DEMO_CREDENTIAL_HASHES.student || (userVal === 'student@nmiet' && passVal === 'nmiet123');
+        if (!isKnownStudent && userVal.includes('staff')) {
+          showToast('Please switch to the Admin tab to sign in with staff credentials.', 'error');
+          return;
+        }
+      }
+
+      loggedInRole = currentLoginRole;
+      try {
+        localStorage.setItem(STORAGE_KEYS.USER_ROLE, loggedInRole);
+      } catch (e) {}
+
+      applyAuthenticatedRole();
+      showToast(
+        loggedInRole === 'staff'
+          ? 'Welcome to the Admin Command Center!'
+          : `Welcome! Signed in anonymously as ${sessionHandle}.`,
+        'success'
+      );
+    }
+
+    function applyAuthenticatedRole() {
+      const gateway = document.getElementById('auth-gateway');
+      const shell = document.getElementById('app-shell');
+      const studentNav = document.getElementById('student-nav-group');
+      const staffNav = document.getElementById('staff-nav-group');
+      const roleBadge = document.getElementById('header-role-badge');
+      const subbarText = document.getElementById('status-subbar-text');
+      const handleBar = document.getElementById('student-handle-bar');
+      const statusDot = document.getElementById('status-dot');
+
+      gateway.classList.add('hidden');
+      shell.classList.remove('hidden');
+
+      updateGlobalBadges();
+
+      if (loggedInRole === 'staff') {
+        studentNav.classList.add('hidden');
+        staffNav.classList.remove('hidden');
+        staffNav.classList.add('flex');
+        roleBadge.textContent = 'Admin Console';
+        roleBadge.className = 'text-[11px] font-bold tracking-[0.14em] text-amber-400 uppercase hidden sm:inline';
+        statusDot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+        subbarText.textContent = 'Logged in as Admin • Viewing department ratings, student suggestions & priority complaints.';
+        handleBar.classList.add('hidden');
+
+        document.getElementById('view-explore').classList.add('hidden');
+        document.getElementById('view-my').classList.add('hidden');
+        document.getElementById('view-staff').classList.remove('hidden');
+        populateStaffFilters();
+        renderStaffAllSections();
+      } else {
+        staffNav.classList.add('hidden');
+        staffNav.classList.remove('flex');
+        studentNav.classList.remove('hidden');
+        roleBadge.textContent = 'Student Portal';
+        roleBadge.className = 'text-[11px] font-bold tracking-[0.14em] text-emerald-400 uppercase hidden sm:inline';
+        statusDot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+        subbarText.textContent = 'Logged in as Student • Anonymous handles protect your identity while rating & reporting.';
+        handleBar.classList.remove('hidden');
+        document.getElementById('session-handle-display').textContent = sessionHandle;
+
+        document.getElementById('view-staff').classList.add('hidden');
+        switchMainView('explore');
+        renderCompartmentGrid();
+        renderActiveCompartmentWorkspace();
+      }
+
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function logoutUser() {
+      stopCamera();
+      loggedInRole = null;
+      try {
+        localStorage.removeItem(STORAGE_KEYS.USER_ROLE);
+      } catch (e) {}
+      document.getElementById('app-shell').classList.add('hidden');
+      document.getElementById('auth-gateway').classList.remove('hidden');
+      document.getElementById('login-username').value = '';
+      document.getElementById('login-password').value = '';
+      selectLoginRole('student');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function handleBrandClick() {
+      if (loggedInRole === 'staff') {
+        setStaffSubTab('ratings');
+      } else {
+        switchMainView('explore');
+      }
+    }
+
+    function switchMainView(viewName) {
+      const exploreEl = document.getElementById('view-explore');
+      const myEl = document.getElementById('view-my');
+      const navExplore = document.getElementById('nav-explore');
+      const navMy = document.getElementById('nav-my');
+
+      if (viewName === 'my') {
+        exploreEl.classList.add('hidden');
+        myEl.classList.remove('hidden');
+        navMy.className = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-emerald-400/50 bg-emerald-500/15 text-emerald-300 transition-all flex items-center gap-1.5';
+        navExplore.className = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium text-zinc-300 hover:text-white hover:bg-zinc-900 transition-all';
+        renderMyGrievancesView();
+      } else {
+        myEl.classList.add('hidden');
+        exploreEl.classList.remove('hidden');
+        navExplore.className = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-emerald-400/50 bg-emerald-500/15 text-emerald-300 transition-all';
+        navMy.className = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium text-zinc-300 hover:text-white hover:bg-zinc-900 transition-all flex items-center gap-1.5';
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function regenerateSessionHandle() {
+      const adjectives = ['Vigilant', 'Curious', 'Swift', 'Silent', 'Bright', 'Bold', 'Calm'];
+      const animals = ['Owl', 'Falcon', 'Lynx', 'Fox', 'Sparrow', 'Hawk', 'Wolf'];
+      const adj = adjectives[Math.floor(Math.random() * adjectives.length)];
+      const ani = animals[Math.floor(Math.random() * animals.length)];
+      const num = Math.floor(100 + Math.random() * 899);
+      sessionHandle = `Anon ${adj} ${ani} #${num}`;
+      try {
+        localStorage.setItem(STORAGE_KEYS.SESSION_HANDLE, sessionHandle);
+      } catch (e) {}
+      const displayEl = document.getElementById('session-handle-display');
+      if (displayEl) displayEl.textContent = sessionHandle;
+      updateGlobalBadges();
+      showToast(`Generated new anonymous handle: ${sessionHandle}`, 'info');
+    }
+
+    // =========================================================================
+    // 4. UTILITIES & SECURITY SANITIZATION
+    // =========================================================================
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function sanitizeImageSrc(url) {
+      const val = String(url || '').trim();
+      if (!val) return '';
+      if (val.startsWith('data:image/') || val.startsWith('https://') || val.startsWith('http://')) {
+        return val;
+      }
+      return '';
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const colors = {
+        success: 'border-emerald-400/60 bg-zinc-950 text-emerald-200',
+        error: 'border-rose-400/60 bg-zinc-950 text-rose-200',
+        info: 'border-sky-400/60 bg-zinc-950 text-sky-200'
+      };
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto px-4 py-3 rounded-xl border text-xs font-semibold shadow-2xl backdrop-blur-md animate-panel-enter ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => toast.remove(), 260);
+      }, 3200);
+    }
+
+    function openLightbox(src, caption) {
+      const safeSrc = sanitizeImageSrc(src);
+      if (!safeSrc) return;
+      const modal = document.getElementById('lightbox-modal');
+      const img = document.getElementById('lightbox-img');
+      const cap = document.getElementById('lightbox-caption');
+      if (!modal || !img) return;
+      img.src = safeSrc;
+      if (cap) cap.textContent = caption || '';
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeLightbox() {
+      const modal = document.getElementById('lightbox-modal');
+      if (!modal) return;
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function getCompartmentRatingObj(id) {
+      const entry = ratingsStore[id] || { total: 75, count: 10 };
+      const avg = entry.count > 0 ? (entry.total / entry.count).toFixed(1) : '7.5';
+      return { total: entry.total, count: entry.count, avg };
+    }
+
+    // =========================================================================
+    // 5. COMPARTMENT GRID & 3-SECTION WORKSPACE
+    // =========================================================================
+    function renderCompartmentGrid() {
+      const grid = document.getElementById('compartment-grid');
+      if (!grid) return;
+
+      grid.innerHTML = COMPARTMENTS.map(comp => {
+        const isSelected = comp.id === selectedCompartmentId;
+        const rating = getCompartmentRatingObj(comp.id);
+        const compCount = complaintsStore.filter(c => c.compartmentId === comp.id).length;
+
+        return `
+          <button
+            type="button"
+            onclick="selectCompartment('${comp.id}')"
+            class="compartment-card text-left rounded-2xl p-3.5 border ${isSelected ? 'border-emerald-400 ring-2 ring-emerald-400/30 bg-zinc-900' : 'border-zinc-800 bg-[#0d0d0f]/90 hover:border-zinc-600'} flex flex-col justify-between min-h-[126px]"
+          >
+            <img
+              src="${comp.image}"
+              onerror="this.src='${comp.fallbackImage}'"
+              alt="${escapeHtml(comp.name)}"
+              class="comp-bg-img absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none"
+            />
+            <div class="absolute inset-0 bg-gradient-to-t from-[#050505] via-[#050505]/70 to-transparent pointer-events-none"></div>
+
+            <div class="relative z-10 flex items-center justify-between gap-1">
+              <span class="w-8 h-8 rounded-xl ${isSelected ? 'bg-emerald-400 text-zinc-950' : 'bg-zinc-900/90 text-emerald-400 border border-zinc-700'} flex items-center justify-center">
+                <i data-lucide="${comp.icon}" class="w-4 h-4" aria-hidden="true"></i>
+              </span>
+              <span class="px-2 py-0.5 rounded-lg bg-black/80 border border-zinc-800 text-[10px] font-extrabold text-emerald-300">
+                ${rating.avg}/10
+              </span>
+            </div>
+
+            <div class="relative z-10 mt-4">
+              <p class="font-display font-bold text-xs sm:text-sm text-white leading-tight">${escapeHtml(comp.name)}</p>
+              <div class="flex items-center justify-between mt-1 text-[10px] text-zinc-400">
+                <span class="truncate">${escapeHtml(comp.area)}</span>
+                ${compCount > 0 ? `<span class="text-rose-400 font-bold shrink-0 ml-1">${compCount} issue${compCount > 1 ? 's' : ''}</span>` : ''}
+              </div>
+            </div>
+          </button>
+        `;
+      }).join('');
+
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function selectCompartment(id) {
+      stopCamera();
+      pendingPhotoDataUrl = '';
+      selectedCompartmentId = id;
+      renderCompartmentGrid();
+      renderActiveCompartmentWorkspace();
+      const ws = document.getElementById('compartment-workspace');
+      if (ws) ws.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function setCompartmentSubTab(tab) {
+      activeCompartmentSubTab = tab;
+      if (tab !== 'complaints') stopCamera();
+
+      const tabs = {
+        facilities: {
+          btn: document.getElementById('subtab-facilities'),
+          panel: document.getElementById('panel-facilities'),
+          activeClass: 'subtab-btn px-4 py-3 text-xs sm:text-sm font-bold border-b-2 border-emerald-400 text-emerald-400 bg-emerald-500/10 rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all'
+        },
+        suggestions: {
+          btn: document.getElementById('subtab-suggestions'),
+          panel: document.getElementById('panel-suggestions'),
+          activeClass: 'subtab-btn px-4 py-3 text-xs sm:text-sm font-bold border-b-2 border-sky-400 text-sky-400 bg-sky-500/10 rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all'
+        },
+        complaints: {
+          btn: document.getElementById('subtab-complaints'),
+          panel: document.getElementById('panel-complaints'),
+          activeClass: 'subtab-btn px-4 py-3 text-xs sm:text-sm font-bold border-b-2 border-rose-400 text-rose-400 bg-rose-500/10 rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all'
+        }
+      };
+
+      const inactiveClass = 'subtab-btn px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-zinc-400 hover:text-white rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all';
+
+      Object.keys(tabs).forEach(key => {
+        const item = tabs[key];
+        if (key === tab) {
+          item.btn.setAttribute('aria-selected', 'true');
+          item.btn.className = item.activeClass;
+          item.panel.classList.remove('hidden');
+          item.panel.classList.add('animate-panel-enter');
+        } else {
+          item.btn.setAttribute('aria-selected', 'false');
+          item.btn.className = inactiveClass;
+          item.panel.classList.add('hidden');
+        }
+      });
+
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function renderActiveCompartmentWorkspace() {
+      const comp = COMPARTMENTS.find(c => c.id === selectedCompartmentId) || COMPARTMENTS[0];
+      const rating = getCompartmentRatingObj(comp.id);
+      const compSuggestions = suggestionsStore.filter(s => s.compartmentId === comp.id);
+      const compComplaints = complaintsStore.filter(c => c.compartmentId === comp.id);
+
+      const sugBadge = document.getElementById('badge-suggestions-count');
+      const compBadge = document.getElementById('badge-complaints-count');
+      if (sugBadge) sugBadge.textContent = compSuggestions.length;
+      if (compBadge) compBadge.textContent = compComplaints.length;
+
+      const banner = document.getElementById('compartment-banner');
+      if (banner) {
+        banner.innerHTML = `
+          <img
+            src="${comp.image}"
+            onerror="this.src='${comp.fallbackImage}'"
+            alt="${escapeHtml(comp.name)}"
+            class="absolute inset-0 w-full h-full object-cover opacity-45"
+          />
+          <div class="absolute inset-0 bg-gradient-to-t from-[#0d0d0f] via-[#050505]/70 to-black/30"></div>
+          <div class="relative z-10 h-full p-5 sm:p-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div class="space-y-2">
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/75 border border-zinc-700 text-[11px] font-bold text-emerald-300">
+                <i data-lucide="${comp.icon}" class="w-3.5 h-3.5" aria-hidden="true"></i>
+                <span>${escapeHtml(comp.area)}</span>
+              </div>
+              <h3 class="font-display text-2xl sm:text-4xl font-extrabold text-white">${escapeHtml(comp.name)} Compartment</h3>
+              <div class="flex flex-wrap items-center gap-4 text-xs text-zinc-300">
+                <span class="inline-flex items-center gap-1.5"><i data-lucide="map-pin" class="w-3.5 h-3.5 text-emerald-400" aria-hidden="true"></i>${escapeHtml(comp.location)}</span>
+                <span class="inline-flex items-center gap-1.5"><i data-lucide="clock" class="w-3.5 h-3.5 text-emerald-400" aria-hidden="true"></i>${escapeHtml(comp.hours)}</span>
+              </div>
+            </div>
+
+            <div class="glass-panel border border-emerald-400/40 rounded-2xl px-4 py-3 text-right self-start sm:self-end">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block">Combined Student Rating</span>
+              <div class="flex items-baseline justify-end gap-1 mt-0.5">
+                <span class="font-display text-2xl sm:text-3xl font-extrabold text-emerald-400">${rating.avg}</span>
+                <span class="text-xs font-bold text-zinc-400">/ 10</span>
+              </div>
+              <span class="text-[10px] text-zinc-400">Based on ${rating.count} student ratings</span>
+            </div>
+          </div>
+        `;
+      }
+
+      renderFacilitiesPanel(comp, rating);
+      renderSuggestionsPanel(comp, compSuggestions);
+      renderComplaintsPanel(comp, compComplaints);
+      setCompartmentSubTab(activeCompartmentSubTab);
+    }
+
+    function renderFacilitiesPanel(comp, rating) {
+      const panel = document.getElementById('panel-facilities');
+      if (!panel) return;
+      const alreadyVoted = votedRatingsSet.has(comp.id);
+      const pct = Math.min(100, Math.round((parseFloat(rating.avg) / 10) * 100));
+
+      panel.innerHTML = `
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-7 space-y-4">
+            <div>
+              <span class="text-xs font-bold uppercase tracking-widest text-emerald-400">Section 1 • Amenities &amp; Infrastructure</span>
+              <h4 class="font-display text-xl font-extrabold text-white mt-1">Facilities Provided in ${escapeHtml(comp.name)}</h4>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              ${comp.facilities.map(f => `
+                <div class="rounded-xl bg-[#050505] border border-zinc-800 p-3.5 flex items-start gap-3">
+                  <span class="w-6 h-6 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+                    <i data-lucide="check" class="w-3.5 h-3.5" aria-hidden="true"></i>
+                  </span>
+                  <span class="text-xs sm:text-sm text-zinc-200 font-medium leading-snug">${escapeHtml(f)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="lg:col-span-5 rounded-2xl bg-[#050505] border border-zinc-800 p-5 sm:p-6 flex flex-col justify-between space-y-5">
+            <div class="space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold uppercase tracking-wider text-emerald-400">Community Scorecard (/10)</span>
+                <span class="text-xs text-zinc-400">${rating.count} votes</span>
+              </div>
+              <div class="flex items-baseline gap-2">
+                <span class="font-display text-4xl font-extrabold text-white">${rating.avg}</span>
+                <span class="text-sm font-bold text-zinc-400">out of 10</span>
+              </div>
+              <div class="w-full h-2.5 rounded-full bg-zinc-900 overflow-hidden border border-zinc-800">
+                <div class="h-full bg-gradient-to-r from-emerald-500 to-teal-300 rounded-full transition-all duration-500" style="width: ${pct}%"></div>
+              </div>
+            </div>
+
+            <div class="space-y-3 pt-2 border-t border-zinc-900">
+              <p class="text-xs font-semibold text-zinc-300">Rate ${escapeHtml(comp.name)} anonymously (1 = Poor, 10 = Excellent):</p>
+              <div class="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
+                ${[1,2,3,4,5,6,7,8,9,10].map(num => `
+                  <button
+                    type="button"
+                    onclick="selectRatingScore(${num})"
+                    class="py-2 rounded-lg text-xs font-extrabold border transition-all ${pendingRatingScore === num ? 'bg-emerald-400 text-zinc-950 border-emerald-300 scale-105' : 'bg-zinc-900 text-zinc-300 border-zinc-800 hover:border-emerald-400/50'}"
+                  >
+                    ${num}
+                  </button>
+                `).join('')}
+              </div>
+              <button
+                type="button"
+                onclick="submitCompartmentRating('${comp.id}')"
+                class="w-full py-3 rounded-xl font-extrabold text-xs sm:text-sm transition-all ${alreadyVoted ? 'bg-zinc-800 text-zinc-400 cursor-not-allowed' : 'bg-emerald-400 hover:bg-emerald-300 text-zinc-950'}"
+                ${alreadyVoted ? 'disabled' : ''}
+              >
+                ${alreadyVoted ? 'You have rated this compartment' : `Submit ${pendingRatingScore}/10 Rating Anonymously`}
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function selectRatingScore(score) {
+      pendingRatingScore = score;
+      const comp = COMPARTMENTS.find(c => c.id === selectedCompartmentId) || COMPARTMENTS[0];
+      renderFacilitiesPanel(comp, getCompartmentRatingObj(comp.id));
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function submitCompartmentRating(compId) {
+      if (votedRatingsSet.has(compId)) {
+        showToast('You already submitted a rating for this compartment.', 'info');
+        return;
+      }
+      if (!ratingsStore[compId]) ratingsStore[compId] = { total: 75, count: 10 };
+      ratingsStore[compId].total += pendingRatingScore;
+      ratingsStore[compId].count += 1;
+      votedRatingsSet.add(compId);
+      saveAllStores();
+      updateGlobalBadges();
+      renderCompartmentGrid();
+      renderActiveCompartmentWorkspace();
+      showToast(`Thank you! Your ${pendingRatingScore}/10 rating updated the combined score.`, 'success');
+    }
+
+    function renderSuggestionsPanel(comp, compSuggestions) {
+      const panel = document.getElementById('panel-suggestions');
+      if (!panel) return;
+
+      panel.innerHTML = `
+        <div class="space-y-6">
+          <div class="rounded-2xl bg-[#050505] border border-sky-500/30 p-5 space-y-4">
+            <div>
+              <span class="text-xs font-bold uppercase tracking-widest text-sky-400">Section 2 • Constructive Ideas &amp; Feedback</span>
+              <h4 class="font-display text-lg font-extrabold text-white mt-0.5">Suggest an Improvement for ${escapeHtml(comp.name)}</h4>
+            </div>
+            <form onsubmit="submitCompartmentSuggestion(event, '${comp.id}')" class="space-y-3">
+              <label for="suggestion-input" class="sr-only">Suggestion text</label>
+              <textarea
+                id="suggestion-input"
+                rows="3"
+                required
+                placeholder="Share an idea to improve ${escapeHtml(comp.name)} (posted anonymously as ${escapeHtml(sessionHandle)})..."
+                class="w-full rounded-xl bg-[#0d0d0f] border border-zinc-800 px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-sky-400"
+              ></textarea>
+              <div class="flex items-center justify-between gap-3">
+                <span class="text-[11px] text-zinc-400">Posting as <strong class="text-sky-300">${escapeHtml(sessionHandle)}</strong></span>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-zinc-950 font-extrabold text-xs inline-flex items-center gap-1.5">
+                  <i data-lucide="send" class="w-3.5 h-3.5" aria-hidden="true"></i>
+                  Post Suggestion
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <div class="space-y-3">
+            <h5 class="font-display font-bold text-sm text-zinc-300">Community Suggestions (${compSuggestions.length})</h5>
+            ${compSuggestions.length === 0 ? `
+              <div class="rounded-2xl bg-[#050505] border border-zinc-800 p-8 text-center text-xs text-zinc-400">
+                No suggestions yet for ${escapeHtml(comp.name)}. Be the first to propose an upgrade above!
+              </div>
+            ` : compSuggestions.map(s => {
+              const upvoted = upvotedSugSet.has(s.id);
+              return `
+                <div class="rounded-2xl bg-[#050505] border border-zinc-800 p-4 sm:p-5 space-y-3">
+                  <div class="flex items-start justify-between gap-3">
+                    <div>
+                      <span class="text-xs font-bold text-sky-300">${escapeHtml(s.author)}</span>
+                      <span class="text-[11px] text-zinc-500 ml-2">${escapeHtml(s.createdAt)}</span>
+                      <p class="text-sm text-zinc-200 mt-1.5 leading-relaxed">${escapeHtml(s.text)}</p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Upvote suggestion"
+                      onclick="toggleSuggestionUpvote('${s.id}')"
+                      class="px-3 py-2 rounded-xl border text-xs font-bold flex flex-col items-center shrink-0 transition-all ${upvoted ? 'bg-sky-500/20 border-sky-400 text-sky-300' : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-sky-400/50'}"
+                    >
+                      <i data-lucide="arrow-big-up" class="w-4 h-4" aria-hidden="true"></i>
+                      <span>${s.upvotes}</span>
+                    </button>
+                  </div>
+
+                  ${(s.replies && s.replies.length > 0) ? `
+                    <div class="pl-4 border-l-2 border-sky-500/30 space-y-2 pt-1">
+                      ${s.replies.map(r => `
+                        <div class="text-xs bg-zinc-900/70 rounded-xl p-2.5">
+                          <span class="font-bold text-sky-300">${escapeHtml(r.author)}</span>
+                          <span class="text-zinc-500 ml-1.5">${escapeHtml(r.time)}</span>
+                          <p class="text-zinc-300 mt-1">${escapeHtml(r.text)}</p>
+                        </div>
+                      `).join('')}
+                    </div>
+                  ` : ''}
+
+                  <form onsubmit="addSuggestionReply(event, '${s.id}')" class="flex items-center gap-2 pt-1">
+                    <input
+                      type="text"
+                      required
+                      aria-label="Reply anonymously to this suggestion"
+                      placeholder="Reply anonymously to this suggestion..."
+                      class="flex-1 rounded-xl bg-zinc-900 border border-zinc-800 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-400"
+                    />
+                    <button type="submit" class="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-sky-400 hover:text-zinc-950 text-xs font-bold text-zinc-200 transition-all">Reply</button>
+                  </form>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function submitCompartmentSuggestion(event, compId) {
+      event.preventDefault();
+      const input = document.getElementById('suggestion-input');
+      const text = (input ? input.value : '').trim();
+      if (!text) return;
+
+      suggestionsStore.unshift({
+        id: 'SUG-' + Math.floor(300 + Math.random() * 699),
+        compartmentId: compId,
+        author: sessionHandle,
+        text,
+        upvotes: 1,
+        createdAt: 'Just now',
+        replies: []
+      });
+      saveAllStores();
+      updateGlobalBadges();
+      renderActiveCompartmentWorkspace();
+      showToast('Suggestion posted anonymously!', 'success');
+    }
+
+    function toggleSuggestionUpvote(sugId) {
+      const item = suggestionsStore.find(s => s.id === sugId);
+      if (!item) return;
+      if (upvotedSugSet.has(sugId)) {
+        upvotedSugSet.delete(sugId);
+        item.upvotes = Math.max(0, item.upvotes - 1);
+      } else {
+        upvotedSugSet.add(sugId);
+        item.upvotes += 1;
+      }
+      saveAllStores();
+      renderActiveCompartmentWorkspace();
+    }
+
+    function addSuggestionReply(event, sugId) {
+      event.preventDefault();
+      const input = event.target.querySelector('input');
+      const text = (input ? input.value : '').trim();
+      if (!text) return;
+      const item = suggestionsStore.find(s => s.id === sugId);
+      if (!item) return;
+      item.replies.push({ author: sessionHandle, text, time: 'Just now' });
+      saveAllStores();
+      renderActiveCompartmentWorkspace();
+      showToast('Anonymous reply added.', 'success');
+    }
+
+    // =========================================================================
+    // 6. NLP AUTO-CATEGORISATION, CAMERA CAPTURE & COMPLAINTS FEED
+    // =========================================================================
+    function analyzeComplaintNLP(text, compId) {
+      const lower = text.toLowerCase();
+      let bestCategory = 'Infrastructure';
+      let bestMatches = [];
+
+      Object.entries(CATEGORY_KEYWORDS).forEach(([cat, words]) => {
+        const hits = words.filter(w => lower.includes(w));
+        if (hits.length > bestMatches.length) {
+          bestMatches = hits;
+          bestCategory = cat;
+        }
+      });
+
+      if (bestMatches.length === 0) {
+        const fallbackMap = {
+          mess: 'Mess & Food',
+          canteen: 'Mess & Food',
+          hostel: 'Hostel',
+          library: 'Library/Academics',
+          'computer-lab': 'Library/Academics',
+          classroom: 'Infrastructure',
+          sports: 'Sports',
+          gym: 'Sports',
+          medical: 'Medical',
+          transport: 'Transport',
+          washroom: 'Infrastructure',
+          'drinking-water': 'Infrastructure',
+          wifi: 'Library/Academics',
+          'study-room': 'Library/Academics'
+        };
+        bestCategory = fallbackMap[compId] || 'Infrastructure';
+      }
+
+      let tier = 'Medium';
+      let score = 50;
+      const urgHits = [];
+
+      for (const [tName, rule] of Object.entries(URGENCY_RULES)) {
+        const found = rule.keywords.filter(k => lower.includes(k));
+        if (found.length > 0) {
+          urgHits.push(...found);
+          if (tName === 'Critical') {
+            tier = 'Critical';
+            score = Math.min(99, 50 + rule.points + found.length * 2);
+            break;
+          } else if (tName === 'High' && tier !== 'Critical') {
+            tier = 'High';
+            score = Math.min(89, 50 + rule.points + found.length * 2);
+          } else if (tName === 'Low' && tier === 'Medium' && urgHits.length === found.length) {
+            tier = 'Low';
+            score = 35;
+          }
+        }
+      }
+
+      return {
+        category: bestCategory,
+        urgencyTier: tier,
+        urgencyScore: score,
+        matchedKeywords: [...new Set([...bestMatches, ...urgHits])]
+      };
+    }
+
+    function renderComplaintsPanel(comp, compComplaints) {
+      const panel = document.getElementById('panel-complaints');
+      if (!panel) return;
+
+      panel.innerHTML = `
+        <div class="space-y-8">
+          <div class="rounded-2xl bg-[#050505] border border-rose-500/30 p-5 sm:p-6 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <span class="text-xs font-bold uppercase tracking-widest text-rose-400">Section 3 • Issue Reporting &amp; Photo Evidence</span>
+                <h4 class="font-display text-lg font-extrabold text-white mt-0.5">Report a Problem in ${escapeHtml(comp.name)}</h4>
+              </div>
+              <span id="live-nlp-badge" class="px-3 py-1 rounded-full bg-zinc-900 border border-zinc-700 text-[11px] font-semibold text-zinc-300">
+                Auto-Triage: Ready
+              </span>
+            </div>
+
+            <form onsubmit="submitCompartmentComplaint(event, '${comp.id}')" class="space-y-4">
+              <label for="complaint-text-input" class="sr-only">Complaint description</label>
+              <textarea
+                id="complaint-text-input"
+                rows="3"
+                required
+                oninput="updateLiveNlpPreview(this.value, '${comp.id}')"
+                placeholder="Describe what is broken, unsafe, or needs repair in ${escapeHtml(comp.name)}..."
+                class="w-full rounded-xl bg-[#0d0d0f] border border-zinc-800 px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-rose-400"
+              ></textarea>
+
+              <div class="flex flex-wrap items-center gap-2.5">
+                <button type="button" onclick="startLiveCamera()" class="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5">
+                  <i data-lucide="camera" class="w-4 h-4 text-rose-400" aria-hidden="true"></i>
+                  Click Live Photo
+                </button>
+                <label class="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer">
+                  <i data-lucide="image-plus" class="w-4 h-4 text-emerald-400" aria-hidden="true"></i>
+                  Upload Image
+                  <input type="file" accept="image/*" capture="environment" onchange="handlePhotoFileUpload(event)" class="hidden" />
+                </label>
+                ${pendingPhotoDataUrl ? `
+                  <button type="button" onclick="clearPendingPhoto()" class="px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs font-semibold text-rose-300">
+                    Remove Photo
+                  </button>
+                ` : ''}
+              </div>
+
+              <div id="camera-viewfinder-box" class="hidden rounded-2xl overflow-hidden border border-zinc-700 bg-black p-3 space-y-3">
+                <video id="live-camera-video" autoplay playsinline class="w-full max-h-64 object-cover rounded-xl bg-zinc-950"></video>
+                <div class="flex items-center justify-end gap-2">
+                  <button type="button" onclick="stopCamera()" class="px-3 py-1.5 rounded-lg bg-zinc-800 text-xs text-zinc-300">Cancel</button>
+                  <button type="button" onclick="captureCameraSnapshot()" class="px-4 py-1.5 rounded-lg bg-rose-500 text-white font-bold text-xs">Capture Snapshot</button>
+                </div>
+              </div>
+
+              <div id="pending-photo-preview" class="${pendingPhotoDataUrl ? '' : 'hidden'}">
+                <img src="${pendingPhotoDataUrl}" alt="Attached preview" class="max-h-48 rounded-xl border border-zinc-700 object-cover" />
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <span class="text-[11px] text-zinc-400">Submitted anonymously as <strong class="text-rose-300">${escapeHtml(sessionHandle)}</strong></span>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-extrabold text-xs inline-flex items-center gap-1.5 shadow-lg shadow-rose-950/50">
+                  <i data-lucide="alert-circle" class="w-4 h-4" aria-hidden="true"></i>
+                  Submit Complaint
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <div class="space-y-4">
+            <h5 class="font-display font-bold text-sm text-zinc-300">Active Complaints &amp; Anonymous Discussion (${compComplaints.length})</h5>
+            ${compComplaints.length === 0 ? `
+              <div class="rounded-2xl bg-[#050505] border border-zinc-800 p-8 text-center text-xs text-zinc-400">
+                No complaints reported in ${escapeHtml(comp.name)} yet.
+              </div>
+            ` : compComplaints.map(c => renderComplaintCardHtml(c)).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function updateLiveNlpPreview(text, compId) {
+      const badge = document.getElementById('live-nlp-badge');
+      if (!badge) return;
+      if (!text.trim()) {
+        badge.textContent = 'Auto-Triage: Ready';
+        return;
+      }
+      const res = analyzeComplaintNLP(text, compId);
+      badge.textContent = `${res.category} • ${res.urgencyTier} (${res.urgencyScore}/100)`;
+    }
+
+    async function startLiveCamera() {
+      const box = document.getElementById('camera-viewfinder-box');
+      const video = document.getElementById('live-camera-video');
+      if (!box || !video || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast('Camera unavailable on this browser — use Upload Image instead.', 'info');
+        return;
+      }
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+        video.srcObject = cameraStream;
+        box.classList.remove('hidden');
+      } catch (err) {
+        showToast('Camera permission denied — use Upload Image instead.', 'info');
+      }
+    }
+
+    function stopCamera() {
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(t => t.stop());
+        cameraStream = null;
+      }
+      const box = document.getElementById('camera-viewfinder-box');
+      if (box) box.classList.add('hidden');
+    }
+
+    function compressImageDataUrl(dataUrl, maxWidth = 800, quality = 0.72) {
+      return new Promise(resolve => {
+        const img = new Image();
+        img.onload = () => {
+          const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.onerror = () => resolve(dataUrl);
+        img.src = dataUrl;
+      });
+    }
+
+    function captureCameraSnapshot() {
+      const video = document.getElementById('live-camera-video');
+      if (!video) return;
+      const rawW = video.videoWidth || 640;
+      const rawH = video.videoHeight || 480;
+      const scale = rawW > 800 ? 800 / rawW : 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(rawW * scale);
+      canvas.height = Math.round(rawH * scale);
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      pendingPhotoDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      stopCamera();
+      renderActiveCompartmentWorkspace();
+      showToast('Live photo captured & compressed!', 'success');
+    }
+
+    function handlePhotoFileUpload(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async function(e) {
+        pendingPhotoDataUrl = await compressImageDataUrl(e.target.result, 800, 0.72);
+        renderActiveCompartmentWorkspace();
+        showToast('Photo compressed & attached to your report.', 'success');
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function clearPendingPhoto() {
+      pendingPhotoDataUrl = '';
+      renderActiveCompartmentWorkspace();
+    }
+
+    function submitCompartmentComplaint(event, compId) {
+      event.preventDefault();
+      const input = document.getElementById('complaint-text-input');
+      const text = (input ? input.value : '').trim();
+      if (!text) return;
+
+      const nlp = analyzeComplaintNLP(text, compId);
+      const newTicket = {
+        id: 'PK-' + Math.floor(1100 + Math.random() * 8899),
+        compartmentId: compId,
+        author: sessionHandle,
+        isMineSeed: false,
+        text,
+        photo: pendingPhotoDataUrl || '',
+        fallbackPhoto: '',
+        category: nlp.category,
+        urgencyTier: nlp.urgencyTier,
+        urgencyScore: nlp.urgencyScore,
+        matchedKeywords: nlp.matchedKeywords,
+        status: 'Open',
+        upvotes: 1,
+        createdAt: 'Just now',
+        staffReply: '',
+        replies: []
+      };
+
+      complaintsStore.unshift(newTicket);
+      pendingPhotoDataUrl = '';
+      stopCamera();
+      saveAllStores();
+      updateGlobalBadges();
+      renderCompartmentGrid();
+      renderActiveCompartmentWorkspace();
+      showToast(`Ticket ${newTicket.id} routed (${nlp.urgencyTier} Priority).`, 'success');
+    }
+
+    function renderComplaintCardHtml(c) {
+      const comp = COMPARTMENTS.find(x => x.id === c.compartmentId);
+      const upvoted = upvotedCompSet.has(c.id);
+      const tierColors = {
+        Critical: 'bg-rose-500/20 text-rose-300 border-rose-500/40 critical-glow',
+        High: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+        Medium: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+        Low: 'bg-zinc-800 text-zinc-300 border-zinc-700'
+      };
+      const statusColors = {
+        Open: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+        'In Progress': 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+        Resolved: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+      };
+
+      return `
+        <div class="rounded-2xl bg-[#050505] border border-zinc-800 p-4 sm:p-5 space-y-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="font-mono font-bold text-zinc-400">${escapeHtml(c.id)}</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-semibold">${escapeHtml(comp ? comp.name : c.compartmentId)}</span>
+              <span class="px-2.5 py-0.5 rounded-full border font-bold ${tierColors[c.urgencyTier] || tierColors.Medium}">${escapeHtml(c.urgencyTier)} (${c.urgencyScore})</span>
+              <span class="px-2.5 py-0.5 rounded-full border font-bold ${statusColors[c.status] || statusColors.Open}">${escapeHtml(c.status)}</span>
+            </div>
+            <span class="text-[11px] text-zinc-500">${escapeHtml(c.author)} • ${escapeHtml(c.createdAt)}</span>
+          </div>
+
+          <p class="text-sm text-zinc-100 leading-relaxed">${escapeHtml(c.text)}</p>
+
+          ${sanitizeImageSrc(c.photo) ? `
+            <div>
+              <img
+                src="${sanitizeImageSrc(c.photo)}"
+                onerror="this.style.display='none'"
+                onclick="openLightbox(this.src, '${escapeHtml(c.id)} — ${escapeHtml(comp ? comp.name : '')}')"
+                alt="Complaint photo evidence"
+                class="max-h-56 rounded-xl border border-zinc-800 object-cover cursor-zoom-in hover:opacity-90 transition-opacity"
+              />
+            </div>
+          ` : ''}
+
+          ${c.staffReply ? `
+            <div class="rounded-xl bg-emerald-950/35 border border-emerald-500/30 p-3.5 text-xs space-y-1">
+              <div class="flex items-center gap-1.5 font-bold text-emerald-300">
+                <i data-lucide="shield-check" class="w-4 h-4" aria-hidden="true"></i>
+                <span>Official Admin Response</span>
+              </div>
+              <p class="text-zinc-200 leading-relaxed">${escapeHtml(c.staffReply)}</p>
+            </div>
+          ` : ''}
+
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-900">
+            <button
+              type="button"
+              onclick="toggleComplaintUpvote('${c.id}')"
+              class="px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-all ${upvoted ? 'bg-rose-500/20 border-rose-400 text-rose-300' : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-rose-400/50'}"
+            >
+              <i data-lucide="thumbs-up" class="w-3.5 h-3.5" aria-hidden="true"></i>
+              <span>Me Too (${c.upvotes})</span>
+            </button>
+            <span class="text-[11px] text-zinc-500">${(c.replies || []).length} anonymous comment${(c.replies || []).length === 1 ? '' : 's'}</span>
+          </div>
+
+          ${(c.replies && c.replies.length > 0) ? `
+            <div class="pl-4 border-l-2 border-zinc-800 space-y-2">
+              ${c.replies.map(r => `
+                <div class="text-xs bg-zinc-900/70 rounded-xl p-2.5">
+                  <span class="font-bold text-emerald-300">${escapeHtml(r.author)}</span>
+                  <span class="text-zinc-500 ml-1.5">${escapeHtml(r.time)}</span>
+                  <p class="text-zinc-300 mt-1">${escapeHtml(r.text)}</p>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+
+          <form onsubmit="addComplaintReply(event, '${c.id}')" class="flex items-center gap-2">
+            <input
+              type="text"
+              required
+              aria-label="Join anonymous discussion on this issue"
+              placeholder="Join anonymous discussion on this issue..."
+              class="flex-1 rounded-xl bg-zinc-900 border border-zinc-800 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-rose-400"
+            />
+            <button type="submit" class="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-rose-500 hover:text-white text-xs font-bold text-zinc-200 transition-all">Comment</button>
+          </form>
+        </div>
+      `;
+    }
+
+    function toggleComplaintUpvote(compId) {
+      const item = complaintsStore.find(c => c.id === compId);
+      if (!item) return;
+      if (upvotedCompSet.has(compId)) {
+        upvotedCompSet.delete(compId);
+        item.upvotes = Math.max(0, item.upvotes - 1);
+      } else {
+        upvotedCompSet.add(compId);
+        item.upvotes += 1;
+      }
+      saveAllStores();
+      renderActiveCompartmentWorkspace();
+      if (!document.getElementById('view-my').classList.contains('hidden')) {
+        renderMyGrievancesView();
+      }
+    }
+
+    function addComplaintReply(event, compId) {
+      event.preventDefault();
+      const input = event.target.querySelector('input');
+      const text = (input ? input.value : '').trim();
+      if (!text) return;
+      const item = complaintsStore.find(c => c.id === compId);
+      if (!item) return;
+      item.replies.push({ author: sessionHandle, text, time: 'Just now' });
+      saveAllStores();
+      renderActiveCompartmentWorkspace();
+      if (!document.getElementById('view-my').classList.contains('hidden')) {
+        renderMyGrievancesView();
+      }
+      showToast('Comment posted anonymously.', 'success');
+    }
+
+    // =========================================================================
+    // 7. STUDENT "MY GRIEVANCES" VIEW
+    // =========================================================================
+    function renderMyGrievancesView() {
+      const container = document.getElementById('my-grievances-container');
+      const handleEl = document.getElementById('my-view-handle');
+      if (handleEl) handleEl.textContent = sessionHandle;
+      if (!container) return;
+
+      const mine = complaintsStore.filter(c => c.author === sessionHandle || c.isMineSeed);
+      if (mine.length === 0) {
+        container.innerHTML = `
+          <div class="rounded-2xl bg-[#0d0d0f] border border-zinc-800 p-10 text-center space-y-3">
+            <p class="text-sm text-zinc-300 font-semibold">No grievances reported under ${escapeHtml(sessionHandle)} yet.</p>
+            <p class="text-xs text-zinc-500">Select any campus compartment to submit an anonymous complaint or photo report.</p>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = mine.map(c => renderComplaintCardHtml(c)).join('');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    // =========================================================================
+    // 8. ADMIN EXCLUSIVE 3-SECTION COMMAND CENTER
+    // =========================================================================
+    function populateStaffFilters() {
+      const sugSelect = document.getElementById('staff-sug-filter');
+      const compSelect = document.getElementById('staff-filter-comp');
+      const optionsHtml = `<option value="ALL">All Departments (14)</option>` +
+        COMPARTMENTS.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+      if (sugSelect) sugSelect.innerHTML = optionsHtml;
+      if (compSelect) compSelect.innerHTML = optionsHtml;
+    }
+
+    function setStaffSubTab(tab) {
+      activeStaffSubTab = tab;
+      const map = {
+        ratings: {
+          btn: document.getElementById('staff-tab-ratings'),
+          panel: document.getElementById('staff-panel-ratings'),
+          active: 'px-4 py-3 text-xs sm:text-sm font-bold border-b-2 border-emerald-400 text-emerald-400 bg-emerald-500/10 rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all'
+        },
+        suggestions: {
+          btn: document.getElementById('staff-tab-suggestions'),
+          panel: document.getElementById('staff-panel-suggestions'),
+          active: 'px-4 py-3 text-xs sm:text-sm font-bold border-b-2 border-sky-400 text-sky-400 bg-sky-500/10 rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all'
+        },
+        complaints: {
+          btn: document.getElementById('staff-tab-complaints'),
+          panel: document.getElementById('staff-panel-complaints'),
+          active: 'px-4 py-3 text-xs sm:text-sm font-bold border-b-2 border-rose-400 text-rose-400 bg-rose-500/10 rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all'
+        }
+      };
+      const inactive = 'px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 border-transparent text-zinc-400 hover:text-white rounded-t-xl inline-flex items-center gap-2 whitespace-nowrap transition-all';
+
+      Object.keys(map).forEach(k => {
+        if (k === tab) {
+          map[k].btn.setAttribute('aria-selected', 'true');
+          map[k].btn.className = map[k].active;
+          map[k].panel.classList.remove('hidden');
+          map[k].panel.classList.add('animate-panel-enter');
+        } else {
+          map[k].btn.setAttribute('aria-selected', 'false');
+          map[k].btn.className = inactive;
+          map[k].panel.classList.add('hidden');
+        }
+      });
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function renderStaffAllSections() {
+      renderStaffRatingsSection();
+      renderStaffSuggestionsSection();
+      renderStaffComplaintsSection();
+      setStaffSubTab(activeStaffSubTab);
+    }
+
+    function renderStaffRatingsSection() {
+      const grid = document.getElementById('staff-ratings-grid');
+      const overallPill = document.getElementById('staff-overall-avg-pill');
+      if (!grid) return;
+
+      const enriched = COMPARTMENTS.map(c => {
+        const r = getCompartmentRatingObj(c.id);
+        return { ...c, avgNum: parseFloat(r.avg), avgStr: r.avg, count: r.count };
+      }).sort((a, b) => a.avgNum - b.avgNum);
+
+      const overallAvg = (enriched.reduce((acc, x) => acc + x.avgNum, 0) / enriched.length).toFixed(1);
+      if (overallPill) overallPill.textContent = `Campus Overall: ${overallAvg} / 10`;
+
+      grid.innerHTML = enriched.map(item => {
+        const pct = Math.min(100, Math.round((item.avgNum / 10) * 100));
+        const barColor = item.avgNum < 7.2 ? 'bg-rose-400' : item.avgNum < 8.0 ? 'bg-amber-400' : 'bg-emerald-400';
+        const badgeColor = item.avgNum < 7.2 ? 'text-rose-300 border-rose-500/40 bg-rose-500/10' : item.avgNum < 8.0 ? 'text-amber-300 border-amber-500/40 bg-amber-500/10' : 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10';
+
+        return `
+          <div class="rounded-2xl bg-[#050505] border border-zinc-800 p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <span class="w-9 h-9 rounded-xl bg-zinc-900 border border-zinc-800 text-emerald-400 flex items-center justify-center">
+                  <i data-lucide="${item.icon}" class="w-4 h-4" aria-hidden="true"></i>
+                </span>
+                <div>
+                  <h4 class="font-display font-bold text-sm text-white">${escapeHtml(item.name)}</h4>
+                  <span class="text-[11px] text-zinc-400">${item.count} student ratings</span>
+                </div>
+              </div>
+              <span class="px-2.5 py-1 rounded-xl border text-xs font-extrabold ${badgeColor}">${item.avgStr} / 10</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-zinc-900 overflow-hidden">
+              <div class="h-full ${barColor} rounded-full" style="width: ${pct}%"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderStaffSuggestionsSection() {
+      const container = document.getElementById('staff-suggestions-container');
+      const filterEl = document.getElementById('staff-sug-filter');
+      if (!container) return;
+      const filterVal = filterEl ? filterEl.value : 'ALL';
+
+      const list = suggestionsStore
+        .filter(s => filterVal === 'ALL' || s.compartmentId === filterVal)
+        .sort((a, b) => b.upvotes - a.upvotes);
+
+      if (list.length === 0) {
+        container.innerHTML = `<div class="rounded-2xl bg-[#050505] border border-zinc-800 p-8 text-center text-xs text-zinc-400">No suggestions found for this filter.</div>`;
+        return;
+      }
+
+      container.innerHTML = list.map(s => {
+        const comp = COMPARTMENTS.find(c => c.id === s.compartmentId);
+        return `
+          <div class="rounded-2xl bg-[#050505] border border-zinc-800 p-4 sm:p-5 flex items-start justify-between gap-4">
+            <div class="space-y-1.5">
+              <div class="flex items-center gap-2 text-xs">
+                <span class="px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-300 font-bold">${escapeHtml(comp ? comp.name : s.compartmentId)}</span>
+                <span class="text-zinc-400">${escapeHtml(s.author)} • ${escapeHtml(s.createdAt)}</span>
+              </div>
+              <p class="text-sm text-zinc-200 leading-relaxed">${escapeHtml(s.text)}</p>
+            </div>
+            <div class="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-center shrink-0">
+              <span class="block font-display font-extrabold text-sm text-sky-300">${s.upvotes}</span>
+              <span class="text-[10px] text-zinc-400">Upvotes</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderStaffComplaintsSection() {
+      const container = document.getElementById('staff-desk-container');
+      const compFilter = document.getElementById('staff-filter-comp');
+      const statusFilter = document.getElementById('staff-filter-status');
+      if (!container) return;
+
+      const fComp = compFilter ? compFilter.value : 'ALL';
+      const fStatus = statusFilter ? statusFilter.value : 'ALL';
+
+      const sorted = complaintsStore
+        .filter(c => (fComp === 'ALL' || c.compartmentId === fComp) && (fStatus === 'ALL' || c.status === fStatus))
+        .sort((a, b) => b.urgencyScore - a.urgencyScore);
+
+      if (sorted.length === 0) {
+        container.innerHTML = `<div class="rounded-2xl bg-[#050505] border border-zinc-800 p-8 text-center text-xs text-zinc-400">No complaints match the current filter.</div>`;
+        return;
+      }
+
+      container.innerHTML = sorted.map(c => {
+        const comp = COMPARTMENTS.find(x => x.id === c.compartmentId);
+        return `
+          <div class="rounded-2xl bg-[#050505] border border-zinc-800 p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                <span class="font-mono font-bold text-zinc-400">${escapeHtml(c.id)}</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-700 text-white font-bold">${escapeHtml(comp ? comp.name : c.compartmentId)}</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-300 font-bold">Urgency: ${c.urgencyTier} (${c.urgencyScore}/100)</span>
+                <span class="text-zinc-400">• ${c.upvotes} student confirmations</span>
+              </div>
+
+              <select
+                aria-label="Update ticket status"
+                onchange="updateTicketStatusByAdmin('${c.id}', this.value)"
+                class="rounded-xl bg-zinc-900 border border-zinc-700 px-3 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-amber-400"
+              >
+                <option value="Open" ${c.status === 'Open' ? 'selected' : ''}>Status: Open</option>
+                <option value="In Progress" ${c.status === 'In Progress' ? 'selected' : ''}>Status: In Progress</option>
+                <option value="Resolved" ${c.status === 'Resolved' ? 'selected' : ''}>Status: Resolved</option>
+              </select>
+            </div>
+
+            <p class="text-sm text-zinc-100 leading-relaxed">${escapeHtml(c.text)}</p>
+
+            <form onsubmit="postOfficialAdminReply(event, '${c.id}')" class="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                aria-label="Official resolution note"
+                value="${escapeHtml(c.staffReply || '')}"
+                placeholder="Write an official resolution note visible to students..."
+                class="flex-1 rounded-xl bg-zinc-900 border border-zinc-800 px-3.5 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400"
+              />
+              <button type="submit" class="px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 font-extrabold text-xs shrink-0">
+                Save Official Reply
+              </button>
+            </form>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function updateTicketStatusByAdmin(ticketId, newStatus) {
+      if (loggedInRole !== 'staff') {
+        showToast('Unauthorized: Admin role required to update ticket status.', 'error');
+        return;
+      }
+      const allowedStatuses = ['Open', 'In Progress', 'Resolved'];
+      if (!allowedStatuses.includes(newStatus)) return;
+      const item = complaintsStore.find(c => c.id === ticketId);
+      if (!item) return;
+      item.status = newStatus;
+      saveAllStores();
+      updateGlobalBadges();
+      renderStaffComplaintsSection();
+      showToast(`Ticket ${ticketId} marked as ${newStatus}.`, 'success');
+    }
+
+    function postOfficialAdminReply(event, ticketId) {
+      event.preventDefault();
+      if (loggedInRole !== 'staff') {
+        showToast('Unauthorized: Admin role required to post official replies.', 'error');
+        return;
+      }
+      const input = event.target.querySelector('input');
+      const replyText = (input ? input.value : '').trim();
+      const item = complaintsStore.find(c => c.id === ticketId);
+      if (!item) return;
+      item.staffReply = replyText;
+      if (replyText && item.status === 'Open') {
+        item.status = 'In Progress';
+      }
+      saveAllStores();
+      updateGlobalBadges();
+      renderStaffComplaintsSection();
+      showToast(`Official response updated for ${ticketId}.`, 'success');
+    }
+
+    // =========================================================================
+    // 9. AUTOMATED SELF-DIAGNOSTICS & UNIT TESTS (Testing & QA Verification)
+    // =========================================================================
+    function runSelfDiagnostics() {
+      const results = [];
+      const assertTest = (name, condition) => {
+        results.push({ name, passed: Boolean(condition) });
+        if (!condition) console.error('[Pukar SelfTest FAILED]:', name);
+      };
+
+      const crit = analyzeComplaintNLP('Short circuit sparking in hostel room', 'hostel');
+      assertTest('NLP classifies electrical sparking as Critical', crit.urgencyTier === 'Critical' && crit.urgencyScore >= 90);
+
+      const med = analyzeComplaintNLP('Food is stale and oily in mess', 'mess');
+      assertTest('NLP classifies Mess & Food medium urgency', med.category === 'Mess & Food' && med.urgencyTier === 'Medium');
+
+      const escaped = escapeHtml('<script>alert("xss")<' + '/script>');
+      assertTest('escapeHtml neutralizes script tags', !escaped.includes('<script>'));
+
+      assertTest('sanitizeImageSrc blocks javascript: URIs', sanitizeImageSrc('javascript:alert(1)') === '');
+      assertTest('sanitizeImageSrc allows https: URIs', sanitizeImageSrc('https://example.com/a.jpg') === 'https://example.com/a.jpg');
+
+      const passedCount = results.filter(r => r.passed).length;
+      return { total: results.length, passed: passedCount, allPassed: passedCount === results.length, results };
+    }
+    window.runSelfDiagnostics = runSelfDiagnostics;
+
+    // =========================================================================
+    // 10. BOOTSTRAP ON LOAD & KEYBOARD ACCESSIBILITY
+    // =========================================================================
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        closeLightbox();
+      }
+    });
+
+    window.addEventListener('DOMContentLoaded', () => {
+      loadAllStores();
+      updateGlobalBadges();
+      selectLoginRole('student');
+      runSelfDiagnostics();
+
+      try {
+        const savedRole = localStorage.getItem(STORAGE_KEYS.USER_ROLE);
+        if (savedRole === 'student' || savedRole === 'staff') {
+          loggedInRole = savedRole;
+          applyAuthenticatedRole();
+        }
+      } catch (e) {}
+
+      if (window.lucide) lucide.createIcons();
+    });
+  </script>
+</body>
+</html>
